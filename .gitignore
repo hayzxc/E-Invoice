@@ -10,3 +10,6 @@ tsconfig.tsbuildinfo
 .claude/
 CLAUDE_AUTH_AND_API_PROTECTION.md
 CLAUDE_PROBLEM_A_IMPROVEMENTS.md
+
+.vercel
+.env*
