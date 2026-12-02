@@ -627,27 +627,13 @@ export function InvoiceEditor({
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            {validationSummary ? (
+          {validationSummary ? (
+            <div className="flex items-center">
               <span className="text-[13px] font-medium text-[var(--danger)]" role="alert">
                 {validationSummary}
               </span>
-            ) : null}
-
-            <button
-              type="button"
-              disabled={downloading}
-              onClick={handleSubmit(onValidDownload, onInvalidDownload)}
-              className="hidden min-h-9 items-center gap-2 rounded-[6px] bg-[var(--accent)] px-4 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60 lg:inline-flex"
-            >
-              {downloading ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Save className="h-4 w-4" aria-hidden="true" />
-              )}
-              <span>Simpan</span>
-            </button>
-          </div>
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -782,7 +768,37 @@ export function InvoiceEditor({
           </form>
 
           <div className="sticky bottom-3 z-20">
-            <TotalsPanel draft={watchedDraft} />
+            <TotalsPanel
+              draft={watchedDraft}
+              footer={
+                <div className="hidden items-center justify-between gap-3 lg:flex">
+                  <div className="min-w-0">
+                    {validationSummary ? (
+                      <span className="text-[13px] font-medium text-[var(--danger)]" role="alert">
+                        {validationSummary}
+                      </span>
+                    ) : (
+                      <span className="text-[12px] text-[var(--muted)]">
+                        Catat ke database &amp; unduh PDF
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={downloading}
+                    onClick={handleSubmit(onValidDownload, onInvalidDownload)}
+                    className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-[6px] bg-[var(--accent)] px-5 text-[13px] font-semibold text-white shadow-xs transition-colors duration-150 hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {downloading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Save className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>Simpan</span>
+                  </button>
+                </div>
+              }
+            />
           </div>
         </div>
 

@@ -379,13 +379,19 @@ export function ShippingSection({
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
+        <div className="sm:col-span-2">
           <FieldLabel htmlFor="shipper">Shipper</FieldLabel>
-          <input id="shipper" type="text" className={inputClassName} {...register('shipper')} />
+          <textarea
+            id="shipper"
+            rows={2}
+            placeholder={'PT. CAFAM BLESSING INDONESIA\nQQ. ...'}
+            className={textareaClassName}
+            {...register('shipper')}
+          />
           <FieldError message={errors.shipper?.message} />
         </div>
 
-        <div>
+        <div className="sm:col-span-2">
           <FieldLabel htmlFor="consignee">Consignee</FieldLabel>
           <input id="consignee" type="text" className={inputClassName} {...register('consignee')} />
           <FieldError message={errors.consignee?.message} />
