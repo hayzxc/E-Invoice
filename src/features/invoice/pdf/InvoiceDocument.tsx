@@ -1,0 +1,300 @@
+import React from 'react';
+import { Document, Page, StyleSheet, Text, View, type DocumentProps } from '@react-pdf/renderer';
+import { TEMPLATE_LABELS } from '../constants';
+import type { InvoiceView } from '../types';
+import { type ColumnLetter, spanWidthPercent } from './columns';
+import { ensurePdfFontsRegistered } from './fonts';
+
+ensurePdfFontsRegistered();
+
+const ROW_UNIT_PT = 15;
+
+const styles = StyleSheet.create({
+  page: {
+    fontFamily: 'Carlito',
+    fontSize: 11,
+    color: '#000000',
+    paddingLeft: 50.4, // 0.7 in
+    paddingRight: 50.4,
+    paddingBottom: 54, // 0.75 in
+    lineHeight: 1.25,
+  },
+  row: {
+    flexDirection: 'row',
+    minHeight: ROW_UNIT_PT,
+    alignItems: 'baseline',
+  },
+  bold: {
+    fontWeight: 'bold',
+  },
+  centerText: {
+    textAlign: 'center',
+  },
+  accountingCell: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    width: '100%',
+  },
+  totalOuterBox: {
+    borderTopWidth: 0.75,
+    borderTopColor: '#000000',
+    borderBottomWidth: 0.75,
+    borderBottomColor: '#000000',
+    paddingBottom: 1.5,
+  },
+  totalInnerBox: {
+    borderBottomWidth: 0.75,
+    borderBottomColor: '#000000',
+    paddingTop: 1,
+    paddingBottom: 1,
+  },
+});
+
+function Cell({
+  from,
+  to = from,
+  children,
+}: {
+  from: ColumnLetter;
+  to?: ColumnLetter;
+  children?: React.ReactNode;
+}) {
+  return <View style={{ width: spanWidthPercent(from, to) }}>{children}</View>;
+}
+
+function Spacer({ units }: { units: number }) {
+  if (units <= 0) {
+    return null;
+  }
+  return <View style={{ height: units * ROW_UNIT_PT }} />;
+}
+
+function AccountingAmount({ value, fontSize = 11 }: { value: string; fontSize?: number }) {
+  return (
+    <View style={styles.accountingCell}>
+      <Text style={{ fontSize }}>Rp</Text>
+      <Text style={{ fontSize }}>{value}</Text>
+    </View>
+  );
+}
+
+export function InvoiceDocument({
+  view,
+}: {
+  view: InvoiceView;
+}): React.ReactElement<DocumentProps> {
+  const paddingTop = 54 + view.page.letterheadUnits * ROW_UNIT_PT;
+  const messrsRowCount = Math.max(4, view.header.messrs.length);
+
+  return (
+    <Document>
+      <Page size={view.page.size} style={[styles.page, { paddingTop }]}>
+        {Array.from({ length: messrsRowCount }, (_, idx) => {
+          const line = view.header.messrs[idx] ?? '';
+          return (
+            <View key={`messrs-${idx}`} style={styles.row}>
+              <Cell from="A">
+                {idx === 0 ? <Text style={{ fontSize: 11 }}>{TEMPLATE_LABELS.messrs}</Text> : null}
+              </Cell>
+              {idx === 0 ? (
+                <>
+                  <Cell from="B" to="J">
+                    <Text style={[styles.bold, { fontSize: 12 }]}>{line}</Text>
+                  </Cell>
+                  <Cell from="K" to="L">
+                    <Text style={[styles.bold, { fontSize: 12 }]}>{view.header.numberText}</Text>
+                  </Cell>
+                </>
+              ) : idx === 1 ? (
+                <>
+                  <Cell from="B" to="J">
+                    <Text style={[styles.bold, { fontSize: 12 }]}>{line}</Text>
+                  </Cell>
+                  <Cell from="K">
+                    <Text style={{ fontSize: 11 }}>{view.header.place}</Text>
+                  </Cell>
+                  <Cell from="L">
+                    <Text style={{ fontSize: 11 }}>{view.header.dateText}</Text>
+                  </Cell>
+                </>
+              ) : (
+                <Cell from="B" to="L">
+                  <Text style={[styles.bold, { fontSize: 12 }]}>{line}</Text>
+                </Cell>
+              )}
+            </View>
+          );
+        })}
+
+        <Spacer units={1} />
+
+        {view.detailRows.map((row) => (
+          <React.Fragment key={row.key}>
+            <View style={styles.row}>
+              <Cell from="A" to="C">
+                {row.label ? <Text style={{ fontSize: row.labelSize }}>{row.label}</Text> : null}
+              </Cell>
+              <Cell from="D">{row.label ? <Text style={{ fontSize: 11 }}>:</Text> : null}</Cell>
+              {row.extra ? (
+                <>
+                  <Cell from="E" to="G">
+                    <Text style={{ fontSize: row.valueSize }}>{row.valueLines[0] ?? ''}</Text>
+                  </Cell>
+                  <Cell from="H" to="L">
+                    <Text style={{ fontSize: row.valueSize }}>{row.extra.text}</Text>
+                  </Cell>
+                </>
+              ) : (
+                <Cell from="E" to="L">
+                  {row.valueLines.map((line, i) => (
+                    <Text key={`${row.key}-${i}`} style={{ fontSize: row.valueSize }}>
+                      {line}
+                    </Text>
+                  ))}
+                </Cell>
+              )}
+            </View>
+            <Spacer units={row.gapAfter} />
+          </React.Fragment>
+        ))}
+
+        <View style={styles.row}>
+          <Cell from="A" to="C">
+            <Text style={{ fontSize: 11 }}>{TEMPLATE_LABELS.ourFee}</Text>
+          </Cell>
+          <Cell from="D">
+            <Text style={{ fontSize: 11 }}>:</Text>
+          </Cell>
+          <Cell from="E" to="L">
+            {view.ourFeeTitle ? <Text style={{ fontSize: 11 }}>{view.ourFeeTitle}</Text> : null}
+          </Cell>
+        </View>
+
+        {view.feeRows.map((fee, idx) => {
+          if (fee.kind === 'heading') {
+            return (
+              <View key={`fee-${idx}`} style={styles.row}>
+                <Cell from="A" to="D" />
+                <Cell from="E" to="L">
+                  <Text style={{ fontSize: 11 }}>{fee.description}</Text>
+                </Cell>
+              </View>
+            );
+          }
+
+          return (
+            <View key={`fee-${idx}`} style={styles.row}>
+              <Cell from="A" to="D" />
+              {fee.qtyPrefix ? (
+                <Cell from="E" to="F">
+                  <Text style={{ fontSize: 11, textAlign: 'right', paddingRight: 6 }}>
+                    {`${fee.qtyPrefix} ${fee.qtyText}`}
+                  </Text>
+                </Cell>
+              ) : (
+                <>
+                  <Cell from="E">
+                    <Text style={{ fontSize: 11 }}>{fee.description}</Text>
+                  </Cell>
+                  <Cell from="F">
+                    <Text style={[styles.centerText, { fontSize: 11 }]}>{fee.qtyText}</Text>
+                  </Cell>
+                </>
+              )}
+              <Cell from="G">
+                <Text style={[styles.centerText, { fontSize: 11 }]}>{fee.qtyText ? 'X' : ''}</Text>
+              </Cell>
+              <Cell from="H">
+                <Text style={{ fontSize: 11 }}>{fee.unitLabel}</Text>
+              </Cell>
+              <Cell from="I">
+                <AccountingAmount value={fee.priceText} fontSize={11} />
+              </Cell>
+              <Cell from="J" to="K" />
+              <Cell from="L">
+                <AccountingAmount value={fee.amountText} fontSize={11} />
+              </Cell>
+            </View>
+          );
+        })}
+
+        <Spacer units={1} />
+
+        <View style={styles.row}>
+          <Cell from="A" to="I" />
+          <Cell from="J" to="K">
+            <Text style={[styles.bold, { fontSize: 12 }]}>{view.total.labelText}</Text>
+          </Cell>
+          <Cell from="L">
+            <View style={styles.totalOuterBox}>
+              <View style={styles.totalInnerBox}>
+                <View style={styles.accountingCell}>
+                  <Text style={[styles.bold, { fontSize: 12 }]}>Rp</Text>
+                  <Text style={[styles.bold, { fontSize: 12 }]}>{view.total.amountText}</Text>
+                </View>
+              </View>
+            </View>
+          </Cell>
+        </View>
+
+        <Spacer units={1} />
+
+        <View style={styles.row}>
+          <Cell from="A" to="B" />
+          <Cell from="C">
+            <Text style={{ fontSize: 10 }}>{TEMPLATE_LABELS.say}</Text>
+          </Cell>
+          <Cell from="D">
+            <Text style={{ fontSize: 10 }}>:</Text>
+          </Cell>
+          <Cell from="E" to="L">
+            <Text style={{ fontSize: 10 }}>{view.say}</Text>
+          </Cell>
+        </View>
+
+        <Spacer units={2} />
+
+        <View style={styles.row}>
+          <Cell from="A" to="G">
+            <Text style={{ fontSize: 11 }}>{view.footer.documentCode}</Text>
+          </Cell>
+          <Cell from="H" to="L">
+            <Text style={[styles.bold, { fontSize: 12 }]}>{view.footer.signerLines[0] ?? ''}</Text>
+          </Cell>
+        </View>
+        <View style={styles.row}>
+          <Cell from="A" to="G">
+            <Text style={{ fontSize: 10 }}>{view.footer.initials}</Text>
+          </Cell>
+          <Cell from="H" to="L">
+            <Text style={[styles.bold, { fontSize: 12 }]}>{view.footer.signerLines[1] ?? ''}</Text>
+          </Cell>
+        </View>
+
+        <Spacer units={1} />
+
+        <View style={styles.row}>
+          <Cell from="A" />
+          <Cell from="B" to="L">
+            <Text style={{ fontSize: 11 }}>{TEMPLATE_LABELS.paymentSentTo}</Text>
+          </Cell>
+        </View>
+
+        {view.bank.rows.map((bankRow) => (
+          <View key={bankRow.label} style={styles.row}>
+            <Cell from="A" />
+            <Cell from="B" to="C">
+              <Text style={{ fontSize: 11 }}>{bankRow.label}</Text>
+            </Cell>
+            <Cell from="D">
+              <Text style={{ fontSize: 11 }}>:</Text>
+            </Cell>
+            <Cell from="E" to="L">
+              <Text style={{ fontSize: 11 }}>{bankRow.value}</Text>
+            </Cell>
+          </View>
+        ))}
+      </Page>
+    </Document>
+  );
+}

@@ -1,0 +1,12 @@
+node_modules
+.next
+out
+build
+.env
+.env*.local
+next-env.d.ts
+src/generated
+tsconfig.tsbuildinfo
+.claude/
+CLAUDE_AUTH_AND_API_PROTECTION.md
+CLAUDE_PROBLEM_A_IMPROVEMENTS.md

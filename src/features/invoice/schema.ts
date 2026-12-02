@@ -1,0 +1,255 @@
+import { z } from 'zod';
+import { MONEY_LIMIT } from './constants';
+import { isValidIsoDate } from './logic/dates';
+import { computeTotals } from './logic/totals';
+
+function countLines(value: string): number {
+  if (value === '') {
+    return 0;
+  }
+  return value.split(/\r?\n/).length;
+}
+
+function maxLineLength(value: string): number {
+  if (value === '') {
+    return 0;
+  }
+  return value.split(/\r?\n/).reduce((max, line) => Math.max(max, line.length), 0);
+}
+
+const optionalIsoDateSchema = z.string().refine((val) => val === '' || isValidIsoDate(val), {
+  message: 'Tanggal tidak valid',
+});
+
+export const invoiceLineSchema = z.object({
+  id: z.string().min(1),
+  description: z
+    .string()
+    .trim()
+    .min(1, 'Deskripsi biaya wajib diisi')
+    .max(60, 'Deskripsi biaya maksimal 60 karakter'),
+  showQty: z.boolean(),
+  quantity: z
+    .number({ invalid_type_error: 'Qty harus berupa angka' })
+    .gt(0, 'Qty harus lebih dari 0')
+    .max(999, 'Qty maksimal 999'),
+  unitLabel: z.string().max(6, 'Satuan maksimal 6 karakter'),
+  unitPrice: z
+    .number({ invalid_type_error: 'Harga harus berupa angka bulat' })
+    .int('Harga harus berupa angka bulat')
+    .min(-MONEY_LIMIT, 'Harga di luar batas aman')
+    .max(MONEY_LIMIT, 'Harga di luar batas aman'),
+  taxable: z.boolean(),
+});
+
+export const bankInfoSchema = z.object({
+  bankName: z.string().max(60, 'Nama bank maksimal 60 karakter'),
+  accountName: z.string().max(80, 'Nama rekening maksimal 80 karakter'),
+  accountNumber: z.string().max(40, 'Nomor rekening maksimal 40 karakter'),
+});
+
+const invoiceDraftObjectSchema = z.object({
+  templateType: z.enum(['fumigation', 'pallets']).optional(),
+  invoiceNumber: z
+    .string()
+    .trim()
+    .min(1, 'Nomor invoice wajib diisi')
+    .max(20, 'Nomor invoice maksimal 20 karakter'),
+  invoiceDate: z
+    .string()
+    .min(1, 'Tanggal invoice wajib diisi')
+    .refine(isValidIsoDate, { message: 'Tanggal invoice tidak valid' }),
+  invoicePlace: z
+    .string()
+    .trim()
+    .min(1, 'Kota invoice wajib diisi')
+    .max(30, 'Kota invoice maksimal 30 karakter'),
+  messrs: z
+    .array(z.string().max(80, 'Tiap baris Messrs maksimal 80 karakter'))
+    .min(1, 'Baris pertama Messrs wajib diisi')
+    .max(5, 'Maksimal 5 baris Messrs')
+    .refine((lines) => (lines[0] ?? '').trim().length > 0, {
+      message: 'Baris pertama Messrs wajib diisi',
+    }),
+  referenceNumber: z.string().trim().max(20, 'Nomor referensi maksimal 20 karakter'),
+  containerCount: z
+    .number({ invalid_type_error: 'Jumlah kontainer harus berupa angka bulat' })
+    .int('Jumlah kontainer harus berupa angka bulat')
+    .min(1, 'Jumlah kontainer minimal 1')
+    .max(99, 'Jumlah kontainer maksimal 99'),
+  containerSize: z
+    .string()
+    .trim()
+    .min(1, 'Ukuran kontainer wajib diisi')
+    .max(6, 'Ukuran kontainer maksimal 6 karakter'),
+  extraContainers: z
+    .array(
+      z.object({
+        count: z
+          .number({ invalid_type_error: 'Jumlah kontainer harus berupa angka bulat' })
+          .int('Jumlah kontainer harus berupa angka bulat')
+          .min(1, 'Jumlah kontainer minimal 1')
+          .max(99, 'Jumlah kontainer maksimal 99'),
+        size: z
+          .string()
+          .trim()
+          .min(1, 'Ukuran kontainer wajib diisi')
+          .max(6, 'Ukuran kontainer maksimal 6 karakter'),
+      }),
+    )
+    .max(10, 'Maksimal 10 jenis kontainer tambahan')
+    .optional(),
+  consignmentOverride: z.string().max(60, 'Consignment maksimal 60 karakter'),
+  commodity: z
+    .string()
+    .refine((val) => countLines(val) <= 12, {
+      message: 'Komoditas / spesifikasi maksimal 12 baris',
+    })
+    .refine((val) => maxLineLength(val) <= 100, {
+      message: 'Tiap baris komoditas maksimal 100 karakter',
+    }),
+  containerSealNumber: z
+    .string()
+    .refine((val) => countLines(val) <= 3, { message: 'Container / seal maksimal 3 baris' })
+    .refine((val) => maxLineLength(val) <= 100, {
+      message: 'Tiap baris container / seal maksimal 100 karakter',
+    }),
+  shipper: z
+    .string()
+    .max(250, 'Shipper maksimal 250 karakter')
+    .refine((val) => countLines(val) <= 4, { message: 'Shipper maksimal 4 baris' }),
+  consignee: z.string().max(100, 'Consignee maksimal 100 karakter'),
+  vessel: z.string().max(60, 'Vessel maksimal 60 karakter'),
+  destination: z.string().max(60, 'Destination maksimal 60 karakter'),
+  fumigationDate: optionalIsoDateSchema,
+  fumigationPlace: z.string().max(60, 'Lokasi fumigasi maksimal 60 karakter'),
+  deliveryDate: optionalIsoDateSchema.optional(),
+  deliveryPlace: z.string().max(60, 'Lokasi pengiriman maksimal 60 karakter').optional(),
+  ourFeeTitle: z.string().max(80, 'Judul biaya maksimal 80 karakter').optional(),
+  certificateNumbers: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1, 'Nomor sertifikat tidak boleh kosong')
+        .max(20, 'Nomor sertifikat maksimal 20 karakter'),
+    )
+    .max(10, 'Maksimal 10 nomor sertifikat'),
+  certificateDate: optionalIsoDateSchema,
+  certificateDateLocale: z.enum(['en', 'id']),
+  lines: z
+    .array(invoiceLineSchema)
+    .min(1, 'Minimal 1 baris biaya')
+    .max(20, 'Maksimal 20 baris biaya'),
+  ppnEnabled: z.boolean(),
+  ppnRateBps: z.number().int().min(0).max(10_000),
+  pphEnabled: z.boolean().optional(),
+  pphRateBps: z.number().int().min(0).max(10_000).optional(),
+  documentCodeOverride: z.string().max(40, 'Kode dokumen maksimal 40 karakter'),
+  preparerInitials: z.string().max(10, 'Inisial pembuat maksimal 10 karakter'),
+  bank: bankInfoSchema,
+});
+
+function refineInvoiceDraft(
+  draft: z.infer<typeof invoiceDraftObjectSchema>,
+  ctx: z.RefinementCtx,
+): void {
+  if (draft.templateType !== 'pallets' && draft.referenceNumber.trim().length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['referenceNumber'],
+      message: 'Nomor referensi wajib diisi',
+    });
+  }
+
+  const totals = computeTotals(draft);
+  const outOfRange =
+    Math.abs(totals.taxableSubtotal) > MONEY_LIMIT ||
+    Math.abs(totals.nonTaxableSubtotal) > MONEY_LIMIT ||
+    Math.abs(totals.ppnAmount) > MONEY_LIMIT ||
+    Math.abs(totals.pphAmount) > MONEY_LIMIT ||
+    Math.abs(totals.grandTotal) > MONEY_LIMIT;
+
+  if (outOfRange) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['lines'],
+      message: 'Total melebihi batas aman (-999.999.999.999 sampai 999.999.999.999)',
+    });
+  }
+}
+
+/** A persisted invoice (revision): the invoice number is mandatory. */
+export const invoiceSchema = invoiceDraftObjectSchema.superRefine(refineInvoiceDraft);
+
+/** A new invoice: the server assigns the final number, so the field may still be empty. */
+export const createInvoiceDraftSchema = invoiceDraftObjectSchema
+  .extend({
+    invoiceNumber: invoiceDraftObjectSchema.shape.invoiceNumber.or(z.literal('')),
+  })
+  .superRefine(refineInvoiceDraft);
+
+const ledgerNoteFields = {
+  ket: z.string().trim().max(120),
+  tbk: z.string().trim().max(200),
+};
+
+export const createInvoiceRequestSchema = z.object({
+  draft: createInvoiceDraftSchema,
+  previewedInvoiceNumber: z.string().trim().max(20).optional(),
+  ket: ledgerNoteFields.ket.optional(),
+  tbk: ledgerNoteFields.tbk.optional(),
+});
+
+export const reviseInvoiceRequestSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  draft: invoiceSchema,
+  ket: ledgerNoteFields.ket.optional(),
+  tbk: ledgerNoteFields.tbk.optional(),
+});
+
+export const patchInvoiceMetadataSchema = z.object({
+  customerName: z.string().trim().max(120).optional(),
+  ket: ledgerNoteFields.ket.optional(),
+  tbk: ledgerNoteFields.tbk.optional(),
+});
+
+export const MAX_INVOICE_PAGE_SIZE = 100;
+
+export const listInvoicesQuerySchema = z.object({
+  month: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Format bulan harus YYYY-MM')
+    .optional(),
+  ppn: z.enum(['all', 'ppn', 'non-ppn']).default('all'),
+  q: z.string().trim().max(80).default(''),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(MAX_INVOICE_PAGE_SIZE).default(50),
+});
+
+export type CreateInvoiceRequest = z.infer<typeof createInvoiceRequestSchema>;
+export type ReviseInvoiceRequest = z.infer<typeof reviseInvoiceRequestSchema>;
+export type PatchInvoiceMetadata = z.infer<typeof patchInvoiceMetadataSchema>;
+export type ListInvoicesQuery = z.infer<typeof listInvoicesQuerySchema>;
+
+export const chargePresetSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().trim().min(1, 'Nama preset wajib diisi').max(60),
+  showQty: z.boolean(),
+  unitLabelFromContainer: z.boolean(),
+  defaultUnitLabel: z.string().max(6).optional(),
+  suggestedPrice: z.number().int().min(-MONEY_LIMIT).max(MONEY_LIMIT).nullable(),
+  suggestedPriceByContainer: z.record(z.string(), z.number().int()).optional(),
+  taxable: z.boolean(),
+});
+
+export const appSettingsSchema = z.object({
+  defaultBank: bankInfoSchema,
+  defaultPreparerInitials: z.string().max(10),
+  ppnRateBps: z.number().int().min(0).max(10_000),
+  pphRateBps: z.number().int().min(0).max(10_000).optional(),
+  paperSize: z.enum(['LEGAL', 'A4']),
+  letterheadUnits: z.number().int().min(0).max(10),
+  presets: z.array(chargePresetSchema).max(30),
+  palletsPresets: z.array(chargePresetSchema).max(30).optional(),
+});

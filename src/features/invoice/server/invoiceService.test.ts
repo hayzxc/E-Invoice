@@ -1,0 +1,298 @@
+import { PrismaPg } from '@prisma/adapter-pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { PrismaClient } from '@/generated/prisma/client';
+import { ALPHA_AGRO_SAMPLE } from '../samples';
+import type { CreateInvoiceRequest, PatchInvoiceMetadata, ReviseInvoiceRequest } from '../schema';
+import type { InvoiceDraft } from '../types';
+import {
+  buildInvoiceWhere,
+  createInvoiceFirstWins,
+  deleteInvoice,
+  getInvoiceForRevision,
+  listInvoicesPaginated,
+  patchInvoiceMetadata,
+  previewNextInvoiceNumber,
+  reviseInvoice,
+} from './invoiceService';
+
+describe('buildInvoiceWhere', () => {
+  it('returns an empty filter for the default query', () => {
+    expect(buildInvoiceWhere({ ppn: 'all', q: '' })).toEqual({});
+  });
+
+  it('filters one calendar month with a half-open UTC date range', () => {
+    expect(buildInvoiceWhere({ month: '2026-12', ppn: 'all', q: '' })).toEqual({
+      invoiceDate: {
+        gte: new Date('2026-12-01T00:00:00.000Z'),
+        lt: new Date('2027-01-01T00:00:00.000Z'),
+      },
+    });
+  });
+
+  it('maps the tax filter to ppnEnabled', () => {
+    expect(buildInvoiceWhere({ ppn: 'ppn', q: '' })).toEqual({ ppnEnabled: true });
+    expect(buildInvoiceWhere({ ppn: 'non-ppn', q: '' })).toEqual({ ppnEnabled: false });
+  });
+
+  it('searches invoice number, reference number, and customer', () => {
+    expect(buildInvoiceWhere({ ppn: 'all', q: 'SJP' })).toEqual({
+      OR: [
+        { invoiceNumber: { startsWith: 'SJP' } },
+        { referenceNumber: { startsWith: 'SJP' } },
+        { customerName: { contains: 'SJP', mode: 'insensitive' } },
+      ],
+    });
+  });
+});
+
+// These tests prove the PostgreSQL locking and constraint behaviour, which cannot be
+// faked meaningfully. Point TEST_DATABASE_URL at a disposable, migrated database: every
+// test wipes the Invoice and InvoiceSequence tables.
+const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+
+describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
+  let db: PrismaClient;
+
+  beforeAll(() => {
+    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: testDatabaseUrl }) });
+  });
+
+  afterAll(async () => {
+    await db.$disconnect();
+  });
+
+  beforeEach(async () => {
+    await db.invoice.deleteMany();
+    await db.invoiceSequence.deleteMany();
+  });
+
+  function draft(overrides: Partial<InvoiceDraft> = {}): InvoiceDraft {
+    return { ...ALPHA_AGRO_SAMPLE, invoiceNumber: '', ...overrides };
+  }
+
+  const create = (input: CreateInvoiceRequest, actor = 'admin1') =>
+    createInvoiceFirstWins(db, input, actor);
+  const revise = (id: string, input: ReviseInvoiceRequest, actor = 'admin1') =>
+    reviseInvoice(db, id, input, actor);
+  const patch = (id: string, input: PatchInvoiceMetadata, actor = 'admin1') =>
+    patchInvoiceMetadata(db, id, input, actor);
+
+  function auditColumns(id: string) {
+    return db.invoice.findUniqueOrThrow({
+      where: { id },
+      select: { createdByUsername: true, updatedByUsername: true },
+    });
+  }
+
+  describe('audit trail', () => {
+    it('records the creating admin as creator and last editor', async () => {
+      const created = await create({ draft: draft() }, 'admin1');
+
+      expect(await auditColumns(created.row.id)).toEqual({
+        createdByUsername: 'admin1',
+        updatedByUsername: 'admin1',
+      });
+    });
+
+    it('records the revising admin without changing the creator', async () => {
+      const created = await create({ draft: draft() }, 'admin1');
+
+      await revise(
+        created.row.id,
+        { expectedVersion: 1, draft: draft({ invoiceNumber: '0001' }) },
+        'admin2',
+      );
+
+      expect(await auditColumns(created.row.id)).toEqual({
+        createdByUsername: 'admin1',
+        updatedByUsername: 'admin2',
+      });
+    });
+
+    it('records the admin who patched ledger notes', async () => {
+      const created = await create({ draft: draft() }, 'admin1');
+
+      await patch(created.row.id, { tbk: 'Lunas' }, 'admin3');
+
+      expect((await auditColumns(created.row.id)).updatedByUsername).toBe('admin3');
+    });
+  });
+
+  describe('createInvoiceFirstWins', () => {
+    it('assigns the first number and stores it inside the payload', async () => {
+      const created = await create({ draft: draft() });
+
+      expect(created).toMatchObject({
+        assignedInvoiceNumber: '0001',
+        numberWasBumped: false,
+        version: 1,
+      });
+      expect(created.row.isRevised).toBe(false);
+      const stored = await getInvoiceForRevision(db, created.row.id);
+      expect(stored?.draft.invoiceNumber).toBe('0001');
+    });
+
+    it('lets the first of two concurrent saves win and advances the second', async () => {
+      const [a, b] = await Promise.all([
+        create({ draft: draft(), previewedInvoiceNumber: '0001' }),
+        create({ draft: draft(), previewedInvoiceNumber: '0001' }),
+      ]);
+
+      expect([a.assignedInvoiceNumber, b.assignedInvoiceNumber].sort()).toEqual(['0001', '0002']);
+      expect([a.numberWasBumped, b.numberWasBumped].sort()).toEqual([false, true]);
+    });
+
+    it('never duplicates or skips numbers under a burst of concurrent saves', async () => {
+      const results = await Promise.all(
+        Array.from({ length: 10 }, () => create({ draft: draft() })),
+      );
+
+      expect(results.map((r) => r.assignedInvoiceNumber).sort()).toEqual(
+        Array.from({ length: 10 }, (_, i) => String(i + 1).padStart(4, '0')),
+      );
+      expect(await db.invoice.count()).toBe(10);
+    });
+
+    it('continues the sequence across months instead of resetting', async () => {
+      const november = await create({
+        draft: draft({ invoiceDate: '2026-11-30' }),
+      });
+      const december = await create({
+        draft: draft({ invoiceDate: '2026-12-01' }),
+      });
+
+      expect(november.assignedInvoiceNumber).toBe('0001');
+      expect(december.assignedInvoiceNumber).toBe('0002');
+    });
+
+    it('skips numbers already present in the archive instead of overwriting them', async () => {
+      const legacy = await create({ draft: draft() });
+      await db.invoiceSequence.update({ where: { id: 'default' }, data: { nextSeq: 1 } });
+
+      const next = await create({ draft: draft() });
+
+      expect(next.assignedInvoiceNumber).toBe('0002');
+      expect(await getInvoiceForRevision(db, legacy.row.id)).toMatchObject({
+        invoiceNumber: '0001',
+        version: 1,
+      });
+    });
+  });
+
+  describe('previewNextInvoiceNumber', () => {
+    it('suggests the next free number without consuming it', async () => {
+      expect(await previewNextInvoiceNumber(db)).toBe('0001');
+      expect(await previewNextInvoiceNumber(db)).toBe('0001');
+
+      const created = await create({ draft: draft() });
+      expect(created.assignedInvoiceNumber).toBe('0001');
+      expect(await previewNextInvoiceNumber(db)).toBe('0002');
+    });
+  });
+
+  describe('reviseInvoice', () => {
+    it('updates the invoice, marks it revised, and increments the version', async () => {
+      const created = await create({ draft: draft() });
+
+      const result = await revise(created.row.id, {
+        expectedVersion: 1,
+        draft: draft({ invoiceNumber: '0001', vessel: 'MV REVISED' }),
+      });
+
+      expect(result).toMatchObject({ ok: true, version: 2 });
+      expect(result.ok && result.row.isRevised).toBe(true);
+      const stored = await getInvoiceForRevision(db, created.row.id);
+      expect(stored?.draft.vessel).toBe('MV REVISED');
+    });
+
+    it('rejects a stale revision instead of overwriting the other admin', async () => {
+      const created = await create({ draft: draft() });
+      const revision = { expectedVersion: 1, draft: draft({ invoiceNumber: '0001' }) };
+
+      const [first, second] = await Promise.all([
+        revise(created.row.id, {
+          ...revision,
+          draft: { ...revision.draft, vessel: 'A' },
+        }),
+        revise(created.row.id, {
+          ...revision,
+          draft: { ...revision.draft, vessel: 'B' },
+        }),
+      ]);
+
+      const outcomes = [first, second].map((r) => (r.ok ? 'ok' : r.code)).sort();
+      expect(outcomes).toEqual(['VERSION_CONFLICT', 'ok']);
+      expect((await getInvoiceForRevision(db, created.row.id))?.version).toBe(2);
+    });
+
+    it('reports NOT_FOUND for an unknown invoice', async () => {
+      const result = await revise('missing-id', {
+        expectedVersion: 1,
+        draft: draft({ invoiceNumber: '0001' }),
+      });
+      expect(result).toEqual({ ok: false, code: 'NOT_FOUND' });
+    });
+
+    it("reports INVOICE_NUMBER_TAKEN when renaming onto another invoice's number", async () => {
+      await create({ draft: draft() });
+      const second = await create({ draft: draft() });
+
+      const result = await revise(second.row.id, {
+        expectedVersion: 1,
+        draft: draft({ invoiceNumber: '0001' }),
+      });
+
+      expect(result).toEqual({ ok: false, code: 'INVOICE_NUMBER_TAKEN' });
+    });
+  });
+
+  describe('listInvoicesPaginated', () => {
+    it('returns one bounded page with totals for the whole filter', async () => {
+      for (let i = 0; i < 5; i++) {
+        await create({ draft: draft() });
+      }
+
+      const page = await listInvoicesPaginated(db, { ppn: 'all', q: '', page: 3, pageSize: 2 });
+
+      expect(page.rows.map((r) => r.invoiceNo)).toEqual(['0005']);
+      expect(page.pagination).toEqual({ page: 3, pageSize: 2, totalCount: 5, totalPages: 3 });
+      const [onlyRow] = page.rows;
+      expect(page.summary.grandTotal).toBe((onlyRow?.grandTotal ?? 0) * 5);
+    });
+
+    it('reports a single empty page when nothing matches', async () => {
+      const page = await listInvoicesPaginated(db, {
+        ppn: 'all',
+        q: 'nothing',
+        page: 1,
+        pageSize: 50,
+      });
+
+      expect(page.rows).toEqual([]);
+      expect(page.pagination).toEqual({ page: 1, pageSize: 50, totalCount: 0, totalPages: 1 });
+      expect(page.summary.grandTotal).toBe(0);
+    });
+  });
+
+  describe('metadata patch and delete', () => {
+    it('patches ledger notes of an existing invoice', async () => {
+      const created = await create({ draft: draft() });
+      const result = await patch(created.row.id, { tbk: 'Lunas' });
+      expect(result.ok && result.row.tbk).toBe('Lunas');
+    });
+
+    it('reports NOT_FOUND when patching or deleting a missing invoice', async () => {
+      expect(await patch('missing-id', { ket: 'F' })).toEqual({
+        ok: false,
+        code: 'NOT_FOUND',
+      });
+      expect(await deleteInvoice(db, 'missing-id')).toEqual({ ok: false, code: 'NOT_FOUND' });
+    });
+
+    it('deletes an existing invoice', async () => {
+      const created = await create({ draft: draft() });
+      expect(await deleteInvoice(db, created.row.id)).toEqual({ ok: true });
+      expect(await getInvoiceForRevision(db, created.row.id)).toBeNull();
+    });
+  });
+});

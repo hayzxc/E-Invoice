@@ -1,0 +1,829 @@
+'use client';
+
+import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useForm, useWatch } from 'react-hook-form';
+import { ChevronDown, FilePlus2, Loader2, Save } from 'lucide-react';
+import { createDefaultSettings, createEmptyDraft, createEmptyPalletsDraft } from '../defaults';
+import {
+  cloneLinesWithFreshIds,
+  filterFeeTemplatesByType,
+  removeFeeTemplate,
+  upsertFeeTemplate,
+} from '../logic/feeTemplates';
+import { formatRupiah } from '../logic/formatRupiah';
+import {
+  removeMessrsMemoryEntry,
+  upsertMessrsMemory,
+  type MessrsMemoryEntry,
+} from '../logic/messrsMemory';
+import { syncContainerFumigationLines, upsertPresetFromLine } from '../logic/presetLines';
+import { computeTotals } from '../logic/totals';
+import { buildInvoiceView } from '../logic/viewModel';
+import { PALLETS_PRESETS } from '../presets';
+import {
+  ALPHA_AGRO_SAMPLE,
+  ARSANTA_CAFAM_SAMPLE,
+  LCL_BINAKARYA_SAMPLE,
+  PALLETS_INDOKOM_SAMPLE,
+} from '../samples';
+import { SessionExpiredNotice } from '@/features/auth/components/SessionExpiredNotice';
+import { fetchNextInvoiceNumber, loadInvoiceForRevision, saveInvoice } from '../client/invoiceApi';
+import { createInvoiceDraftSchema, invoiceSchema } from '../schema';
+import { clearDraft, loadDraft, saveDraft } from '../storage/draftStorage';
+import { loadFeeTemplates, saveFeeTemplates } from '../storage/feeTemplateStorage';
+import { loadMessrsMemory, saveMessrsMemory } from '../storage/messrsMemoryStorage';
+import { loadSettings, saveSettings } from '../storage/settingsStorage';
+import type {
+  AppSettings,
+  EditorSession,
+  InvoiceDraft,
+  InvoiceLine,
+  InvoiceTemplateType,
+  SavedFeeTemplate,
+} from '../types';
+import { AppHeader } from './AppHeader';
+import { ConfirmDialog } from './ConfirmDialog';
+import { LineItemsEditor } from './LineItemsEditor';
+import { TotalsPanel } from './TotalsPanel';
+import { FumigationSection } from './sections/FumigationSection';
+import { HeaderSection } from './sections/HeaderSection';
+import { MessrsSection } from './sections/MessrsSection';
+import { PaymentSection } from './sections/PaymentSection';
+import { ShippingSection } from './sections/ShippingSection';
+
+const DynamicPreviewPane = dynamic(() => import('./PreviewPane').then((mod) => mod.PreviewPane), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full min-h-[320px] items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--surface)] text-[13px] text-[var(--muted)]">
+      Memuat komponen preview...
+    </div>
+  ),
+});
+
+function formatSavedTime(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function countFormErrors(obj: unknown): number {
+  if (!obj || typeof obj !== 'object') {
+    return 0;
+  }
+  if ('message' in obj && typeof (obj as { message?: unknown }).message === 'string') {
+    return 1;
+  }
+  return Object.values(obj).reduce<number>((sum, val) => sum + countFormErrors(val), 0);
+}
+
+function hasFormContent(draft: InvoiceDraft): boolean {
+  return (
+    draft.referenceNumber.trim() !== '' ||
+    draft.messrs.some((m) => m.trim() !== '') ||
+    draft.commodity.trim() !== '' ||
+    draft.containerSealNumber.trim() !== '' ||
+    draft.shipper.trim() !== '' ||
+    draft.consignee.trim() !== '' ||
+    draft.vessel.trim() !== '' ||
+    draft.destination.trim() !== '' ||
+    draft.certificateNumbers.length > 0
+  );
+}
+
+export function InvoiceEditor({
+  defaultTemplateType = 'fumigation',
+  userDisplayName,
+}: {
+  defaultTemplateType?: InvoiceTemplateType;
+  userDisplayName: string;
+}) {
+  const [settings, setSettings] = useState<AppSettings>(() => createDefaultSettings());
+  const [messrsMemory, setMessrsMemory] = useState<MessrsMemoryEntry[]>([]);
+  const [feeTemplates, setFeeTemplates] = useState<SavedFeeTemplate[]>([]);
+  const [storageAvailable, setStorageAvailable] = useState(true);
+  const [savedAtText, setSavedAtText] = useState<string>('');
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [mobileTab, setMobileTab] = useState<'form' | 'preview'>('form');
+  const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [validationSummary, setValidationSummary] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<
+    null | { type: 'new' } | { type: 'sample'; sample: 'alpha' | 'arsanta' | 'lcl' | 'pallets' }
+  >(null);
+  const [session, setSession] = useState<EditorSession>({ mode: 'create' });
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  const sampleMenuRef = useRef<HTMLDivElement>(null);
+  const formContainerRef = useRef<HTMLDivElement>(null);
+
+  const form = useForm<InvoiceDraft>({
+    resolver: zodResolver(session.mode === 'create' ? createInvoiceDraftSchema : invoiceSchema),
+    mode: 'onBlur',
+    defaultValues:
+      defaultTemplateType === 'pallets'
+        ? createEmptyPalletsDraft(settings)
+        : createEmptyDraft(settings),
+  });
+
+  const {
+    register,
+    control,
+    reset,
+    setValue,
+    trigger,
+    handleSubmit,
+    formState: { errors },
+  } = form;
+
+  const watchedDraft = useWatch({ control }) as InvoiceDraft;
+
+  const [debouncedDraft, setDebouncedDraft] = useState<InvoiceDraft>(watchedDraft);
+  const initializedRef = useRef(false);
+  const prevContainerSizeRef = useRef(watchedDraft.containerSize);
+
+  useEffect(() => {
+    if (!initializedRef.current) {
+      prevContainerSizeRef.current = watchedDraft.containerSize;
+      return;
+    }
+    if (prevContainerSizeRef.current === watchedDraft.containerSize) {
+      return;
+    }
+    prevContainerSizeRef.current = watchedDraft.containerSize;
+    const synced = syncContainerFumigationLines(
+      watchedDraft.lines,
+      settings.presets,
+      watchedDraft.containerSize,
+    );
+    setValue('lines', synced, { shouldDirty: true, shouldValidate: true });
+  }, [watchedDraft.containerSize, watchedDraft.lines, settings.presets, setValue]);
+
+  // Preview only: the server assigns the final number on save (first save wins).
+  const showNextInvoiceNumber = useCallback(async () => {
+    const suggested = await fetchNextInvoiceNumber();
+    if (suggested.status === 'unauthenticated') {
+      setSessionExpired(true);
+    }
+    setValue('invoiceNumber', suggested.status === 'ok' ? suggested.invoiceNumber : '');
+  }, [setValue]);
+
+  useEffect(() => {
+    const loadedSettings = loadSettings();
+    setSettings(loadedSettings.settings);
+    setMessrsMemory(loadMessrsMemory());
+    setFeeTemplates(loadFeeTemplates());
+
+    const loadedDraft = loadDraft(loadedSettings.settings, defaultTemplateType);
+    setStorageAvailable(loadedDraft.storageAvailable);
+    if (loadedDraft.corrupted) {
+      setToastMessage('Draft tersimpan rusak dan telah dikembalikan ke bawaan.');
+    }
+    reset(loadedDraft.draft);
+    setDebouncedDraft(loadedDraft.draft);
+    initializedRef.current = true;
+
+    const editId = new URLSearchParams(window.location.search).get('editId');
+    if (!editId) {
+      void showNextInvoiceNumber();
+      return;
+    }
+    void (async () => {
+      const loaded = await loadInvoiceForRevision(editId);
+      if (loaded.status === 'unauthenticated') {
+        setSessionExpired(true);
+        return;
+      }
+      if (loaded.status === 'failed') {
+        setToastMessage('Gagal memuat invoice untuk direvisi.');
+        return;
+      }
+      reset(loaded.draft);
+      setDebouncedDraft(loaded.draft);
+      setSession(loaded.session);
+      setToastMessage(`Mode revisi: Invoice ${loaded.session.originalInvoiceNumber} dimuat.`);
+    })();
+  }, [defaultTemplateType, reset, showNextInvoiceNumber]);
+
+  useEffect(() => {
+    if (!toastMessage) {
+      return;
+    }
+    const timer = window.setTimeout(() => setToastMessage(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedDraft(watchedDraft);
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [watchedDraft]);
+
+  useEffect(() => {
+    if (!initializedRef.current || !storageAvailable) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const ok = saveDraft(watchedDraft, defaultTemplateType);
+      if (ok) {
+        setSavedAtText(`Draft tersimpan ${formatSavedTime(new Date())}`);
+      } else {
+        setStorageAvailable(false);
+      }
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [defaultTemplateType, watchedDraft, storageAvailable]);
+
+  useEffect(() => {
+    if (!sampleMenuOpen) {
+      return;
+    }
+    const handleClickOutside = (event: MouseEvent) => {
+      if (sampleMenuRef.current && !sampleMenuRef.current.contains(event.target as Node)) {
+        setSampleMenuOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSampleMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      window.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [sampleMenuOpen]);
+
+  const previewView = useMemo(
+    () => buildInvoiceView(debouncedDraft, settings),
+    [debouncedDraft, settings],
+  );
+
+  const liveTotals = useMemo(() => computeTotals(watchedDraft), [watchedDraft]);
+
+  const activeTemplateType: InvoiceTemplateType = watchedDraft.templateType ?? defaultTemplateType;
+
+  const startCreateSession = useCallback(
+    (draft: InvoiceDraft) => {
+      reset(draft);
+      setDebouncedDraft(draft);
+      setValidationSummary(null);
+      setSession({ mode: 'create' });
+      window.history.replaceState(null, '', window.location.pathname);
+      void showNextInvoiceNumber();
+    },
+    [reset, showNextInvoiceNumber],
+  );
+
+  const applyNewInvoice = useCallback(() => {
+    clearDraft(defaultTemplateType);
+    startCreateSession(
+      defaultTemplateType === 'pallets'
+        ? createEmptyPalletsDraft(settings)
+        : createEmptyDraft(settings),
+    );
+  }, [defaultTemplateType, settings, startCreateSession]);
+
+  const applySample = useCallback(
+    (sampleKey: 'alpha' | 'arsanta' | 'lcl' | 'pallets') => {
+      const sample =
+        sampleKey === 'alpha'
+          ? ALPHA_AGRO_SAMPLE
+          : sampleKey === 'arsanta'
+            ? ARSANTA_CAFAM_SAMPLE
+            : sampleKey === 'lcl'
+              ? LCL_BINAKARYA_SAMPLE
+              : PALLETS_INDOKOM_SAMPLE;
+      startCreateSession({
+        ...sample,
+        messrs: [...sample.messrs],
+        certificateNumbers: [...sample.certificateNumbers],
+        bank: { ...sample.bank },
+        lines: sample.lines.map((l) => ({ ...l })),
+      });
+    },
+    [startCreateSession],
+  );
+
+  const requestNewInvoice = () => {
+    if (hasFormContent(watchedDraft)) {
+      setPendingAction({ type: 'new' });
+    } else {
+      applyNewInvoice();
+    }
+  };
+
+  const requestSample = (sample: 'alpha' | 'arsanta' | 'lcl' | 'pallets') => {
+    setSampleMenuOpen(false);
+    if (hasFormContent(watchedDraft)) {
+      setPendingAction({ type: 'sample', sample });
+    } else {
+      applySample(sample);
+    }
+  };
+
+  const handleConfirmAction = () => {
+    if (!pendingAction) {
+      return;
+    }
+    if (pendingAction.type === 'new') {
+      applyNewInvoice();
+    } else {
+      applySample(pendingAction.sample);
+    }
+    setPendingAction(null);
+  };
+
+  const recordMessrsMemory = useCallback((lines: string[]) => {
+    setMessrsMemory((prev) => {
+      const next = upsertMessrsMemory(prev, lines);
+      if (next !== prev) {
+        saveMessrsMemory(next);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSaveLineAsPreset = useCallback(
+    (line: InvoiceLine) => {
+      const targetPresets =
+        activeTemplateType === 'pallets'
+          ? (settings.palletsPresets ?? PALLETS_PRESETS)
+          : settings.presets;
+      const result = upsertPresetFromLine(targetPresets, line, watchedDraft.containerSize);
+      if (result.status === 'invalid') {
+        setToastMessage('Isi deskripsi biaya terlebih dahulu sebelum menyimpan modul.');
+        return;
+      }
+      if (result.status === 'unchanged') {
+        return;
+      }
+
+      const nextSettings: AppSettings =
+        activeTemplateType === 'pallets'
+          ? { ...settings, palletsPresets: result.presets }
+          : { ...settings, presets: result.presets };
+      setSettings(nextSettings);
+      const ok = saveSettings(nextSettings);
+      if (!ok) {
+        setToastMessage('Modul gagal disimpan di penyimpanan browser.');
+        return;
+      }
+
+      const label = line.description.trim();
+      setToastMessage(
+        result.status === 'created'
+          ? `Modul "${label}" disimpan dan siap dipakai di invoice lain.`
+          : `Modul "${label}" diperbarui.`,
+      );
+    },
+    [activeTemplateType, settings, watchedDraft.containerSize],
+  );
+
+  const handleSaveFeeTemplate = useCallback(
+    (name: string) => {
+      const result = upsertFeeTemplate(feeTemplates, {
+        name,
+        templateType: activeTemplateType,
+        ourFeeTitle: watchedDraft.ourFeeTitle,
+        ppnEnabled: watchedDraft.ppnEnabled,
+        ppnRateBps: watchedDraft.ppnRateBps,
+        pphEnabled: Boolean(watchedDraft.pphEnabled),
+        pphRateBps: watchedDraft.pphRateBps ?? settings.pphRateBps ?? 200,
+        lines: watchedDraft.lines,
+      });
+      if (result.status === 'invalid') {
+        setToastMessage('Isi nama paket dan minimal 1 baris biaya sebelum menyimpan.');
+        return;
+      }
+      setFeeTemplates(result.templates);
+      const ok = saveFeeTemplates(result.templates);
+      if (!ok) {
+        setToastMessage('Paket rincian biaya gagal disimpan di penyimpanan browser.');
+        return;
+      }
+      setToastMessage(
+        result.status === 'created'
+          ? `Paket rincian "${result.saved?.name}" disimpan.`
+          : `Paket rincian "${result.saved?.name}" diperbarui.`,
+      );
+    },
+    [
+      activeTemplateType,
+      feeTemplates,
+      settings.pphRateBps,
+      watchedDraft.lines,
+      watchedDraft.ourFeeTitle,
+      watchedDraft.pphEnabled,
+      watchedDraft.pphRateBps,
+      watchedDraft.ppnEnabled,
+      watchedDraft.ppnRateBps,
+    ],
+  );
+
+  const handleApplyFeeTemplate = useCallback(
+    (template: SavedFeeTemplate) => {
+      setValue('lines', cloneLinesWithFreshIds(template.lines), {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+      setValue('ppnEnabled', template.ppnEnabled, { shouldDirty: true, shouldValidate: true });
+      if (template.ppnRateBps !== undefined) {
+        setValue('ppnRateBps', template.ppnRateBps, { shouldDirty: true, shouldValidate: true });
+      }
+      setValue('pphEnabled', template.pphEnabled, { shouldDirty: true, shouldValidate: true });
+      if (template.pphRateBps !== undefined) {
+        setValue('pphRateBps', template.pphRateBps, { shouldDirty: true, shouldValidate: true });
+      }
+      if (activeTemplateType === 'pallets') {
+        setValue('ourFeeTitle', template.ourFeeTitle ?? '', {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+      }
+      setToastMessage(`Paket rincian "${template.name}" dimuat.`);
+    },
+    [activeTemplateType, setValue],
+  );
+
+  const handleDeleteFeeTemplate = useCallback((id: string) => {
+    setFeeTemplates((prev) => {
+      const next = removeFeeTemplate(prev, id);
+      saveFeeTemplates(next);
+      return next;
+    });
+  }, []);
+
+  const handleDeleteMessrsMemory = useCallback((id: string) => {
+    setMessrsMemory((prev) => {
+      const next = removeMessrsMemoryEntry(prev, id);
+      saveMessrsMemory(next);
+      return next;
+    });
+  }, []);
+
+  const onValidDownload = async (validDraft: InvoiceDraft) => {
+    setValidationSummary(null);
+    recordMessrsMemory(validDraft.messrs);
+    setDownloading(true);
+    try {
+      // The PDF is only issued after the database accepted it, keeping all admins' archive in sync.
+      const outcome = await saveInvoice(session, validDraft);
+      if (outcome.status === 'unauthenticated') {
+        setSessionExpired(true);
+        return;
+      }
+      setSessionExpired(false);
+      if (outcome.status !== 'saved') {
+        setToastMessage(`${outcome.message} Download PDF dibatalkan.`);
+        return;
+      }
+
+      const savedDraft: InvoiceDraft = { ...validDraft, invoiceNumber: outcome.invoiceNumber };
+      setSession(outcome.session);
+      setValue('invoiceNumber', outcome.invoiceNumber);
+      saveDraft(savedDraft, defaultTemplateType);
+      window.history.replaceState(
+        null,
+        '',
+        `?editId=${encodeURIComponent(outcome.session.invoiceId)}`,
+      );
+
+      const { downloadInvoicePdf } = await import('../pdf/downloadPdf');
+      const view = buildInvoiceView(savedDraft, settings);
+      await downloadInvoicePdf(view, savedDraft.invoiceNumber, savedDraft.referenceNumber);
+
+      if (outcome.wasRevision) {
+        setToastMessage(`Revisi invoice ${outcome.invoiceNumber} disimpan & PDF diunduh.`);
+      } else if (outcome.numberWasBumped) {
+        setToastMessage(
+          `Nomor ${validDraft.invoiceNumber} sudah dipakai admin lain; otomatis diganti ke ${outcome.invoiceNumber}. Invoice tercatat & PDF diunduh.`,
+        );
+      } else {
+        setToastMessage(`Invoice ${outcome.invoiceNumber} tercatat & PDF diunduh.`);
+      }
+    } catch {
+      setToastMessage('Gagal membuat file PDF. Silakan coba lagi.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const onInvalidDownload = (formErrors: typeof errors) => {
+    const count = Math.max(1, countFormErrors(formErrors));
+    setValidationSummary(`${count} field perlu diperbaiki`);
+    setMobileTab('form');
+    window.setTimeout(() => {
+      const firstAlert = formContainerRef.current?.querySelector('[role="alert"]');
+      if (firstAlert) {
+        firstAlert.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const focusable = firstAlert.parentElement?.querySelector<HTMLElement>(
+          'input, textarea, select, button',
+        );
+        focusable?.focus({ preventScroll: true });
+      }
+    }, 50);
+  };
+
+  const headerStatus = storageAvailable ? savedAtText : 'Draft tidak dapat disimpan di browser ini';
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <AppHeader
+        activePage={defaultTemplateType === 'pallets' ? 'pallets' : 'invoice'}
+        statusText={headerStatus}
+        userDisplayName={userDisplayName}
+      />
+
+      {sessionExpired ? <SessionExpiredNotice /> : null}
+
+      {!storageAvailable ? (
+        <div className="border-b border-[var(--border)] bg-[var(--warn-bg)] px-4 py-2 text-center text-[13px] text-[var(--warn-text)]">
+          Draft tidak dapat disimpan di browser ini. Unduh PDF sebelum menutup halaman.
+        </div>
+      ) : null}
+
+      {toastMessage ? (
+        <div
+          role="status"
+          className="border-b border-[var(--border)] bg-[var(--warn-bg)] px-4 py-2 text-center text-[13px] text-[var(--warn-text)]"
+        >
+          {toastMessage}
+        </div>
+      ) : null}
+
+      <div className="border-b border-[var(--border)] bg-[var(--surface)]">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={requestNewInvoice}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--text)] transition-colors duration-150 hover:border-[var(--accent)] hover:text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <FilePlus2 className="h-4 w-4" aria-hidden="true" />
+              <span>Invoice baru</span>
+            </button>
+
+            <div className="relative" ref={sampleMenuRef}>
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={sampleMenuOpen}
+                onClick={() => setSampleMenuOpen((prev) => !prev)}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--text)] transition-colors duration-150 hover:border-[var(--accent)] hover:text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <span>Muat contoh</span>
+                <ChevronDown className="h-4 w-4 text-[var(--muted)]" aria-hidden="true" />
+              </button>
+
+              {sampleMenuOpen ? (
+                <div
+                  role="menu"
+                  className="absolute left-0 z-30 mt-1 w-72 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] py-1 shadow-lg"
+                >
+                  {defaultTemplateType === 'pallets' ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => requestSample('pallets')}
+                      className="flex w-full items-center px-3 py-2 text-left text-[13px] text-[var(--text)] hover:bg-[var(--bg)] focus:bg-[var(--bg)] focus:outline-none"
+                    >
+                      Indokom Citra (Pallet Kayu, PPh 23 2% + PPN)
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => requestSample('alpha')}
+                        className="flex w-full items-center px-3 py-2 text-left text-[13px] text-[var(--text)] hover:bg-[var(--bg)] focus:bg-[var(--bg)] focus:outline-none"
+                      >
+                        Alpha Agro (Fumigasi, tanpa PPN)
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => requestSample('arsanta')}
+                        className="flex w-full items-center px-3 py-2 text-left text-[13px] text-[var(--text)] hover:bg-[var(--bg)] focus:bg-[var(--bg)] focus:outline-none"
+                      >
+                        Arsanta Cafam (Fumigasi, dengan PPN)
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => requestSample('lcl')}
+                        className="flex w-full items-center px-3 py-2 text-left text-[13px] text-[var(--text)] hover:bg-[var(--bg)] focus:bg-[var(--bg)] focus:outline-none"
+                      >
+                        Binakarya Mandiri (LCL, satuan Cbm)
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {validationSummary ? (
+              <span className="text-[13px] font-medium text-[var(--danger)]" role="alert">
+                {validationSummary}
+              </span>
+            ) : null}
+
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={handleSubmit(onValidDownload, onInvalidDownload)}
+              className="hidden min-h-9 items-center gap-2 rounded-[6px] bg-[var(--accent)] px-4 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60 lg:inline-flex"
+            >
+              {downloading ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Save className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>Simpan</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2 lg:hidden">
+        <div className="inline-flex w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-0.5">
+          <button
+            type="button"
+            onClick={() => setMobileTab('form')}
+            className={`min-h-8 flex-1 rounded-[5px] text-[13px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              mobileTab === 'form'
+                ? 'bg-[var(--surface)] text-[var(--accent)]'
+                : 'text-[var(--muted)]'
+            }`}
+          >
+            Form
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileTab('preview')}
+            className={`min-h-8 flex-1 rounded-[5px] text-[13px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              mobileTab === 'preview'
+                ? 'bg-[var(--surface)] text-[var(--accent)]'
+                : 'text-[var(--muted)]'
+            }`}
+          >
+            Preview
+          </button>
+        </div>
+      </div>
+
+      <main className="mx-auto flex w-full max-w-[1440px] flex-1 gap-5 px-4 py-4 pb-24 lg:pb-4">
+        <div
+          ref={formContainerRef}
+          className={`w-full flex-col gap-4 lg:flex lg:max-w-[560px] lg:shrink-0 ${
+            mobileTab === 'form' ? 'flex' : 'hidden'
+          }`}
+        >
+          <form
+            onSubmit={handleSubmit(onValidDownload, onInvalidDownload)}
+            className="flex flex-col gap-4"
+            noValidate
+          >
+            <HeaderSection
+              session={session}
+              register={register}
+              errors={errors}
+              invoiceDate={watchedDraft.invoiceDate}
+            />
+
+            <MessrsSection
+              value={watchedDraft.messrs}
+              memoryEntries={messrsMemory}
+              onChange={(next) => setValue('messrs', next, { shouldDirty: true })}
+              onBlur={() => {
+                recordMessrsMemory(watchedDraft.messrs);
+                void trigger('messrs');
+              }}
+              onDeleteMemory={handleDeleteMessrsMemory}
+              errors={errors}
+            />
+
+            <ShippingSection
+              templateType={activeTemplateType}
+              register={register}
+              errors={errors}
+              setValue={setValue}
+              containerCount={watchedDraft.containerCount}
+              containerSize={watchedDraft.containerSize}
+              extraContainers={watchedDraft.extraContainers ?? []}
+              consignmentOverride={watchedDraft.consignmentOverride}
+              deliveryDate={watchedDraft.deliveryDate ?? ''}
+            />
+
+            {activeTemplateType === 'fumigation' ? (
+              <FumigationSection
+                register={register}
+                errors={errors}
+                setValue={setValue}
+                fumigationDate={watchedDraft.fumigationDate}
+                fumigationPlace={watchedDraft.fumigationPlace}
+                certificateNumbers={watchedDraft.certificateNumbers}
+                certificateDate={watchedDraft.certificateDate}
+                certificateDateLocale={watchedDraft.certificateDateLocale}
+              />
+            ) : null}
+
+            <LineItemsEditor
+              templateType={activeTemplateType}
+              ourFeeTitle={watchedDraft.ourFeeTitle ?? ''}
+              onChangeOurFeeTitle={(next) =>
+                setValue('ourFeeTitle', next, { shouldDirty: true, shouldValidate: true })
+              }
+              lines={watchedDraft.lines}
+              presets={
+                activeTemplateType === 'pallets'
+                  ? (settings.palletsPresets ?? PALLETS_PRESETS)
+                  : settings.presets
+              }
+              containerSize={watchedDraft.containerSize}
+              ppnEnabled={watchedDraft.ppnEnabled}
+              ppnRateBps={watchedDraft.ppnRateBps}
+              pphEnabled={Boolean(watchedDraft.pphEnabled)}
+              pphRateBps={watchedDraft.pphRateBps ?? settings.pphRateBps ?? 200}
+              errors={errors}
+              onPpnToggle={(next) =>
+                setValue('ppnEnabled', next, { shouldDirty: true, shouldValidate: true })
+              }
+              onPphToggle={(next) =>
+                setValue('pphEnabled', next, { shouldDirty: true, shouldValidate: true })
+              }
+              onChangeLines={(next) =>
+                setValue('lines', next, { shouldDirty: true, shouldValidate: true })
+              }
+              onSavePreset={handleSaveLineAsPreset}
+              savedFeeTemplates={filterFeeTemplatesByType(feeTemplates, activeTemplateType)}
+              suggestedTemplateName={watchedDraft.messrs[0] ?? ''}
+              onSaveFeeTemplate={handleSaveFeeTemplate}
+              onApplyFeeTemplate={handleApplyFeeTemplate}
+              onDeleteFeeTemplate={handleDeleteFeeTemplate}
+            />
+
+            <PaymentSection
+              sectionNumber={activeTemplateType === 'pallets' ? 5 : 6}
+              register={register}
+              errors={errors}
+              setValue={setValue}
+              bank={watchedDraft.bank}
+              referenceNumber={watchedDraft.referenceNumber}
+              invoiceDate={watchedDraft.invoiceDate}
+              documentCodeOverride={watchedDraft.documentCodeOverride}
+            />
+          </form>
+
+          <div className="sticky bottom-3 z-20">
+            <TotalsPanel draft={watchedDraft} />
+          </div>
+        </div>
+
+        <div className={`flex-1 flex-col lg:flex ${mobileTab === 'preview' ? 'flex' : 'hidden'}`}>
+          <div className="sticky top-4 h-[calc(100vh-8rem)] min-h-[540px]">
+            <DynamicPreviewPane view={previewView} />
+          </div>
+        </div>
+      </main>
+
+      <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between border-t border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 lg:hidden">
+        <div>
+          <span className="block text-[11px] text-[var(--muted)]">DUE TO US</span>
+          <span className="text-[15px] font-semibold text-[var(--text)] tabular-nums">
+            {formatRupiah(liveTotals.grandTotal)}
+          </span>
+        </div>
+        <button
+          type="button"
+          disabled={downloading}
+          onClick={handleSubmit(onValidDownload, onInvalidDownload)}
+          className="inline-flex min-h-10 items-center gap-2 rounded-[6px] bg-[var(--accent)] px-4 text-[13px] font-medium text-white hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-60"
+        >
+          {downloading ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Save className="h-4 w-4" aria-hidden="true" />
+          )}
+          <span>Simpan</span>
+        </button>
+      </div>
+
+      <ConfirmDialog
+        open={pendingAction !== null}
+        title={pendingAction?.type === 'new' ? 'Buat invoice baru' : 'Muat contoh invoice'}
+        message="Isian form saat ini akan diganti. Lanjutkan?"
+        confirmLabel={pendingAction?.type === 'new' ? 'Kosongkan form' : 'Muat contoh'}
+        danger={pendingAction?.type === 'new'}
+        onConfirm={handleConfirmAction}
+        onCancel={() => setPendingAction(null)}
+      />
+    </div>
+  );
+}

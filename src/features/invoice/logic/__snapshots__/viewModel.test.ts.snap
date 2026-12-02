@@ -1,0 +1,404 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`buildInvoiceView > matches Alpha Agro sample snapshot 1`] = `
+{
+  "bank": {
+    "rows": [
+      {
+        "label": "Bank Name",
+        "value": "Bank Central Asia",
+      },
+      {
+        "label": "Account Name",
+        "value": "Juniardi Damar Permanajati",
+      },
+      {
+        "label": "Account No",
+        "value": "4680496434",
+      },
+    ],
+  },
+  "detailRows": [
+    {
+      "gapAfter": 1,
+      "key": "referenceNumber",
+      "label": "REFERENCE NUMBER",
+      "labelSize": 11,
+      "valueLines": [
+        "659687",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 0,
+      "key": "consignment",
+      "label": "CONSIGMENT",
+      "labelSize": 12,
+      "valueLines": [
+        "1X20'",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "commodity",
+      "label": "",
+      "labelSize": 11,
+      "valueLines": [
+        "102 BAGS OF CLOVES SYZYGIUM AROMATICUM",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "containerSeal",
+      "label": "CONTAINER / SEAL NUMBER",
+      "labelSize": 11,
+      "valueLines": [
+        "WHSU2443494/WHA1859629",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "shipper",
+      "label": "SHIPPER",
+      "labelSize": 11,
+      "valueLines": [
+        "CV. ALPHA AGRO INDONESIA",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "consignee",
+      "label": "CONSIGNEE",
+      "labelSize": 11,
+      "valueLines": [
+        "VARDHMAN EXOTIC HERBS AND SPICES",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "vessel",
+      "label": "VESSEL",
+      "labelSize": 11,
+      "valueLines": [
+        "WAN HAI 309 W029",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "destination",
+      "label": "DESTINATION",
+      "labelSize": 11,
+      "valueLines": [
+        "NHAVA SHEVA, INDIA",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "extra": {
+        "startsAtColumn": "H",
+        "text": "DEPO - PATRIOTS",
+      },
+      "gapAfter": 0,
+      "key": "fumigationDatePlace",
+      "label": "DATE/PLACE OF FUMIGATION",
+      "labelSize": 10,
+      "valueLines": [
+        "January 9, 2025",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "certificateNo",
+      "label": "CERTIFICATE NO",
+      "labelSize": 11,
+      "valueLines": [
+        "0100839, 0058357 DATED JANUARY 10, 2025",
+      ],
+      "valueSize": 11,
+    },
+  ],
+  "feeRows": [
+    {
+      "amountText": "950.000",
+      "description": "Fumigation",
+      "kind": "line",
+      "priceText": "950.000",
+      "qtyText": "1",
+      "unitLabel": "20'",
+    },
+  ],
+  "footer": {
+    "documentCode": "659687/PACS/025",
+    "initials": "ev",
+    "signerLines": [
+      "PRANA ARGENTUM CORPORATION",
+      "SURABAYA",
+    ],
+  },
+  "header": {
+    "dateText": "January 16, 2025",
+    "messrs": [
+      "CV. ALPHA AGRO INDONESIA",
+      "QQ. TIGA JUANA",
+      "SURABAYA",
+    ],
+    "numberText": "NO. 25015040",
+    "place": "Surabaya,",
+  },
+  "page": {
+    "letterheadUnits": 4,
+    "size": "LEGAL",
+  },
+  "say": "sembilan ratus lima puluh ribu rupiah",
+  "total": {
+    "amountText": "950.000",
+    "labelText": "DUE TO US",
+  },
+  "warnings": [],
+}
+`;
+
+exports[`buildInvoiceView > matches Arsanta Cafam sample snapshot 1`] = `
+{
+  "bank": {
+    "rows": [
+      {
+        "label": "Bank Name",
+        "value": "Bank Central Asia",
+      },
+      {
+        "label": "Account Name",
+        "value": "Juniardi Damar Permanajati",
+      },
+      {
+        "label": "Account No",
+        "value": "4680496434",
+      },
+    ],
+  },
+  "detailRows": [
+    {
+      "gapAfter": 1,
+      "key": "referenceNumber",
+      "label": "REFERENCE NUMBER",
+      "labelSize": 11,
+      "valueLines": [
+        "659070",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 0,
+      "key": "consignment",
+      "label": "CONSIGMENT",
+      "labelSize": 12,
+      "valueLines": [
+        "1X40'",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "commodity",
+      "label": "",
+      "labelSize": 11,
+      "valueLines": [
+        "609 BOXES OF DRIED TARO LEAVES",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "containerSeal",
+      "label": "CONTAINER / SEAL NUMBER",
+      "labelSize": 11,
+      "valueLines": [
+        "TLLU6874036/40'HC/OOLJCB0997",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "shipper",
+      "label": "SHIPPER",
+      "labelSize": 11,
+      "valueLines": [
+        "PT. CAFAM BLESSING INDONESIA",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "consignee",
+      "label": "CONSIGNEE",
+      "labelSize": 11,
+      "valueLines": [
+        "LAM HY IMPORTS AND EXPORTS PTY LTD",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "vessel",
+      "label": "VESSEL",
+      "labelSize": 11,
+      "valueLines": [
+        "XIN TAI CANG 302N",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "destination",
+      "label": "DESTINATION",
+      "labelSize": 11,
+      "valueLines": [
+        "MELBOURNE, AUSTRALIA",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "extra": {
+        "startsAtColumn": "H",
+        "text": "DEPO PATRIOTS",
+      },
+      "gapAfter": 0,
+      "key": "fumigationDatePlace",
+      "label": "DATE/PLACE OF FUMIGATION",
+      "labelSize": 10,
+      "valueLines": [
+        "October 17, 2024",
+      ],
+      "valueSize": 11,
+    },
+    {
+      "gapAfter": 1,
+      "key": "certificateNo",
+      "label": "CERTIFICATE NO",
+      "labelSize": 11,
+      "valueLines": [
+        "0100233, 0057559, 0057560, 0057561, 0057562 DATED OKTOBER 18, 2024",
+      ],
+      "valueSize": 10,
+    },
+  ],
+  "feeRows": [
+    {
+      "amountText": "1.800.000",
+      "description": "Fumigation",
+      "kind": "line",
+      "priceText": "1.800.000",
+      "qtyText": "1",
+      "unitLabel": "40'",
+    },
+    {
+      "amountText": "750.000",
+      "description": "Jasa Phyto",
+      "kind": "line",
+      "priceText": "750.000",
+      "qtyText": "",
+      "unitLabel": "",
+    },
+    {
+      "amountText": "1.300.000",
+      "description": "Biaya Depo Patriot",
+      "kind": "line",
+      "priceText": "1.300.000",
+      "qtyText": "",
+      "unitLabel": "",
+    },
+    {
+      "amountText": "5.988.850",
+      "description": "Biaya Gudang",
+      "kind": "line",
+      "priceText": "5.988.850",
+      "qtyText": "",
+      "unitLabel": "",
+    },
+    {
+      "amountText": "1.000.000",
+      "description": "Health Certificate",
+      "kind": "line",
+      "priceText": "1.000.000",
+      "qtyText": "",
+      "unitLabel": "",
+    },
+    {
+      "amountText": "250.000",
+      "description": "Tally Unstuffing",
+      "kind": "line",
+      "priceText": "250.000",
+      "qtyText": "",
+      "unitLabel": "",
+    },
+    {
+      "amountText": "250.000",
+      "description": "Tally Stuffing",
+      "kind": "line",
+      "priceText": "250.000",
+      "qtyText": "",
+      "unitLabel": "",
+    },
+    {
+      "amountText": "500.000",
+      "description": "Self Heat Treatment",
+      "kind": "line",
+      "priceText": "500.000",
+      "qtyText": "",
+      "unitLabel": "",
+    },
+    {
+      "amountText": "1.302.274",
+      "description": "PPN 11%",
+      "kind": "ppn",
+      "priceText": "1.302.274",
+      "qtyText": "",
+      "unitLabel": "",
+    },
+    {
+      "amountText": "500.000",
+      "description": "PNBP",
+      "kind": "line",
+      "priceText": "500.000",
+      "qtyText": "",
+      "unitLabel": "",
+    },
+  ],
+  "footer": {
+    "documentCode": "659070/PACS/024",
+    "initials": "ev",
+    "signerLines": [
+      "PRANA ARGENTUM CORPORATION",
+      "SURABAYA",
+    ],
+  },
+  "header": {
+    "dateText": "October 21, 2024",
+    "messrs": [
+      "PT. ARSANTA MITRA LOGISTIK",
+      "Sutera Flamboyan Blok VII No.42 RT.00/RW00",
+      "Kel. Pondok Jagung Kec. Serpong Utara",
+      "Tangerang Selatan Banten 15337",
+    ],
+    "numberText": "NO. 24100074",
+    "place": "Surabaya,",
+  },
+  "page": {
+    "letterheadUnits": 4,
+    "size": "LEGAL",
+  },
+  "say": "tigabelas juta enam ratus empat puluh satu ribu seratus dua puluh empat rupiah",
+  "total": {
+    "amountText": "13.641.124",
+    "labelText": "DUE TO US",
+  },
+  "warnings": [],
+}
+`;

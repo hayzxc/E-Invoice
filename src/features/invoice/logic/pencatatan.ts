@@ -1,0 +1,246 @@
+import { computeTotals } from './totals';
+import type { InvoiceDraft, InvoiceLine, InvoiceTemplateType } from '../types';
+
+export type PencatatanRow = {
+  id: string;
+  templateType: InvoiceTemplateType;
+  isRevised: boolean;
+  version: number;
+  wo: string;
+  noSertifikat: string;
+  tanggalPelaksanaan: string;
+  invoiceNo: string;
+  invoiceDate: string; // YYYY-MM-DD
+  customer: string;
+  shipper: string;
+  destination: string;
+  ket: string;
+  count20: number;
+  count40: number;
+  countLcl: number;
+  noContainer: string;
+  tbk: string;
+  ppnEnabled: boolean;
+  fees: Record<string, number>;
+  ppnAmount: number;
+  pphAmount: number;
+  grandTotal: number;
+};
+
+/** One page of the ledger; `summary` covers every invoice matching the filter, not just the page. */
+export type PencatatanPage = {
+  rows: PencatatanRow[];
+  pagination: { page: number; pageSize: number; totalCount: number; totalPages: number };
+  summary: { grandTotal: number };
+};
+
+export type StoredInvoiceRecord = {
+  id: string;
+  invoiceNumber: string;
+  referenceNumber: string;
+  customerName: string;
+  invoiceDate: string; // YYYY-MM-DD
+  ppnEnabled: boolean;
+  grandTotal: number;
+  ket: string;
+  tbk: string;
+  isRevised: boolean;
+  version: number;
+  payload: InvoiceDraft;
+};
+
+export function bigIntToSafeNumber(value: bigint): number {
+  const result = Number(value);
+  if (!Number.isSafeInteger(result)) {
+    throw new RangeError(`Amount ${value} exceeds the safe integer range`);
+  }
+  return result;
+}
+
+export function extractCustomerShortName(messrs: string[]): string {
+  for (const line of messrs) {
+    const trimmed = line.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return '';
+}
+
+const KET_RULES: ReadonlyArray<{ pattern: RegExp; code: string }> = [
+  { pattern: /\bfumigat/i, code: 'F' },
+  { pattern: /\bdepo\b/i, code: 'B.DEPO' },
+  { pattern: /\bphyto/i, code: 'PHY' },
+  { pattern: /\bhealth\s*cert|\bhc\b/i, code: 'HC' },
+  { pattern: /\bqc\b/i, code: 'QC' },
+  { pattern: /\bwc\b/i, code: 'WC' },
+  { pattern: /\btc\b|\btally/i, code: 'TC' },
+  { pattern: /\blumpsum\b|\blmp\b/i, code: 'LMP' },
+  { pattern: /\btravel|\btrv\b/i, code: 'TRV' },
+  { pattern: /\bispm|heat\s*treat/i, code: 'ISPM' },
+  { pattern: /\bpnbp\b/i, code: 'PNBP' },
+];
+
+export function suggestKetFromLines(lines: InvoiceLine[], containerSize?: string): string {
+  const codes: string[] = [];
+  const addCode = (code: string) => {
+    if (!codes.includes(code)) {
+      codes.push(code);
+    }
+  };
+
+  for (const line of lines) {
+    const desc = line.description.trim();
+    if (!desc) continue;
+    for (const rule of KET_RULES) {
+      if (rule.pattern.test(desc)) {
+        addCode(rule.code);
+      }
+    }
+  }
+
+  if (codes.length === 0 && containerSize?.trim().toUpperCase() === 'LCL') {
+    addCode('LCL');
+  }
+
+  return codes.join(',');
+}
+
+export function extractContainerSummary(
+  draft: Pick<InvoiceDraft, 'containerCount' | 'containerSize' | 'extraContainers'>,
+): { count20: number; count40: number; countLcl: number } {
+  let count20 = 0;
+  let count40 = 0;
+  let countLcl = 0;
+
+  const entries = [
+    { count: draft.containerCount, size: draft.containerSize },
+    ...(draft.extraContainers ?? []),
+  ];
+
+  for (const entry of entries) {
+    const sizeUpper = (entry.size ?? '').trim().toUpperCase();
+    const qty = Number.isFinite(entry.count) ? Math.max(0, Math.floor(entry.count)) : 0;
+    if (!sizeUpper) continue;
+
+    if (sizeUpper.includes('LCL')) {
+      countLcl += qty > 0 ? qty : 1;
+    } else if (sizeUpper.startsWith('20')) {
+      count20 += qty;
+    } else if (sizeUpper.startsWith('40') || sizeUpper.startsWith('45')) {
+      count40 += qty;
+    }
+  }
+
+  return { count20, count40, countLcl };
+}
+
+export function buildPencatatanRow(record: StoredInvoiceRecord): PencatatanRow {
+  const draft = record.payload;
+  const totals = computeTotals(draft);
+  const { count20, count40, countLcl } = extractContainerSummary(draft);
+
+  const fees: Record<string, number> = {};
+  for (const line of draft.lines) {
+    const amount = totals.lineAmounts[line.id] ?? 0;
+    if (amount === 0) continue;
+    const label = line.description.trim() || 'Lain-lain';
+    fees[label] = (fees[label] ?? 0) + amount;
+  }
+
+  const tanggalPelaksanaan =
+    draft.templateType === 'pallets'
+      ? draft.deliveryDate || draft.fumigationDate || ''
+      : draft.fumigationDate || draft.deliveryDate || '';
+
+  return {
+    id: record.id,
+    templateType: draft.templateType === 'pallets' ? 'pallets' : 'fumigation',
+    isRevised: record.isRevised,
+    version: record.version,
+    wo: record.referenceNumber || draft.referenceNumber || '',
+    noSertifikat: (draft.certificateNumbers ?? []).filter(Boolean).join(', '),
+    tanggalPelaksanaan,
+    invoiceNo: record.invoiceNumber || draft.invoiceNumber || '',
+    invoiceDate: record.invoiceDate || draft.invoiceDate || '',
+    customer: record.customerName || extractCustomerShortName(draft.messrs ?? []),
+    shipper: draft.shipper ?? '',
+    destination: draft.destination ?? '',
+    ket: record.ket,
+    count20,
+    count40,
+    countLcl,
+    noContainer: draft.containerSealNumber ?? '',
+    tbk: record.tbk,
+    ppnEnabled: record.ppnEnabled,
+    fees,
+    ppnAmount: totals.ppnAmount,
+    pphAmount: totals.pphAmount,
+    grandTotal: totals.grandTotal,
+  };
+}
+
+export function collectDynamicFeeColumns(rows: PencatatanRow[]): string[] {
+  const columns: string[] = [];
+  const seen = new Set<string>();
+
+  for (const row of rows) {
+    for (const [label, amount] of Object.entries(row.fees)) {
+      if (amount !== 0 && !seen.has(label)) {
+        seen.add(label);
+        columns.push(label);
+      }
+    }
+  }
+
+  return columns;
+}
+
+export type PencatatanTotals = {
+  count20: number;
+  count40: number;
+  countLcl: number;
+  fees: Record<string, number>;
+  ppnAmount: number;
+  pphAmount: number;
+  grandTotal: number;
+};
+
+export function computePencatatanTotals(
+  rows: PencatatanRow[],
+  feeColumns: string[],
+): PencatatanTotals {
+  const fees: Record<string, number> = {};
+  for (const col of feeColumns) {
+    fees[col] = 0;
+  }
+
+  let count20 = 0;
+  let count40 = 0;
+  let countLcl = 0;
+  let ppnAmount = 0;
+  let pphAmount = 0;
+  let grandTotal = 0;
+
+  for (const row of rows) {
+    count20 += row.count20;
+    count40 += row.count40;
+    countLcl += row.countLcl;
+    ppnAmount += row.ppnAmount;
+    pphAmount += row.pphAmount;
+    grandTotal += row.grandTotal;
+    for (const col of feeColumns) {
+      fees[col] = (fees[col] ?? 0) + (row.fees[col] ?? 0);
+    }
+  }
+
+  return {
+    count20,
+    count40,
+    countLcl,
+    fees,
+    ppnAmount,
+    pphAmount,
+    grandTotal,
+  };
+}

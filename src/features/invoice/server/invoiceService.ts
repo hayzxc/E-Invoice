@@ -1,0 +1,315 @@
+import { Prisma, type Invoice, type PrismaClient } from '@/generated/prisma/client';
+import { allocateInvoiceNumber, type SequenceState } from '../logic/numerator';
+import {
+  bigIntToSafeNumber,
+  buildPencatatanRow,
+  extractCustomerShortName,
+  suggestKetFromLines,
+  type PencatatanPage,
+  type PencatatanRow,
+} from '../logic/pencatatan';
+import { computeTotals } from '../logic/totals';
+import type {
+  CreateInvoiceRequest,
+  ListInvoicesQuery,
+  PatchInvoiceMetadata,
+  ReviseInvoiceRequest,
+} from '../schema';
+import type { InvoiceDraft } from '../types';
+
+const SEQUENCE_ID = 'default';
+const MAX_CREATE_ATTEMPTS = 3;
+
+type NotFound = { ok: false; code: 'NOT_FOUND' };
+
+export type CreatedInvoice = {
+  row: PencatatanRow;
+  assignedInvoiceNumber: string;
+  numberWasBumped: boolean;
+  version: number;
+};
+
+export type ReviseInvoiceResult =
+  | { ok: true; row: PencatatanRow; version: number }
+  | NotFound
+  | { ok: false; code: 'VERSION_CONFLICT' | 'INVOICE_NUMBER_TAKEN' };
+
+export type InvoiceForRevision = {
+  id: string;
+  invoiceNumber: string;
+  isRevised: boolean;
+  version: number;
+  draft: InvoiceDraft;
+};
+
+function isPrismaError(error: unknown, code: 'P2002' | 'P2025'): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === code;
+}
+
+// The payload column is only ever written by this service from a Zod-validated draft.
+function readPayload(invoice: Invoice): InvoiceDraft {
+  return invoice.payload as unknown as InvoiceDraft;
+}
+
+// InvoiceDraft contains optional properties, which Prisma's JSON input type cannot express.
+function toJsonPayload(draft: InvoiceDraft): Prisma.InputJsonValue {
+  return draft as unknown as Prisma.InputJsonValue;
+}
+
+function toRow(invoice: Invoice): PencatatanRow {
+  return buildPencatatanRow({
+    id: invoice.id,
+    invoiceNumber: invoice.invoiceNumber,
+    referenceNumber: invoice.referenceNumber,
+    customerName: invoice.customerName,
+    invoiceDate: invoice.invoiceDate.toISOString().slice(0, 10),
+    ppnEnabled: invoice.ppnEnabled,
+    grandTotal: bigIntToSafeNumber(invoice.grandTotal),
+    ket: invoice.ket,
+    tbk: invoice.tbk,
+    isRevised: invoice.isRevised,
+    version: invoice.version,
+    payload: readPayload(invoice),
+  });
+}
+
+function draftColumns(draft: InvoiceDraft) {
+  return {
+    invoiceNumber: draft.invoiceNumber,
+    referenceNumber: draft.referenceNumber,
+    invoiceDate: new Date(`${draft.invoiceDate}T00:00:00.000Z`),
+    ppnEnabled: draft.ppnEnabled,
+    grandTotal: BigInt(computeTotals(draft).grandTotal),
+    payload: toJsonPayload(draft),
+  };
+}
+
+async function ensureSequenceRow(db: Pick<Prisma.TransactionClient, '$executeRaw'>) {
+  await db.$executeRaw`
+    INSERT INTO "InvoiceSequence" ("id", "updatedAt") VALUES (${SEQUENCE_ID}, NOW())
+    ON CONFLICT ("id") DO NOTHING`;
+}
+
+// FOR UPDATE holds the row lock until the transaction ends, so concurrent creates are
+// serialized: the second one only reads the sequence after the first has committed.
+async function lockSequence(tx: Prisma.TransactionClient): Promise<SequenceState> {
+  await ensureSequenceRow(tx);
+  const [sequence] = await tx.$queryRaw<SequenceState[]>`
+    SELECT "nextSeq", "prefix", "padLength" FROM "InvoiceSequence"
+    WHERE "id" = ${SEQUENCE_ID} FOR UPDATE`;
+  if (!sequence) {
+    throw new Error('Invoice sequence row is missing');
+  }
+  return sequence;
+}
+
+async function isInvoiceNumberTaken(db: Prisma.TransactionClient, invoiceNumber: string) {
+  const existing = await db.invoice.findUnique({ where: { invoiceNumber }, select: { id: true } });
+  return existing !== null;
+}
+
+export async function previewNextInvoiceNumber(db: PrismaClient): Promise<string> {
+  await ensureSequenceRow(db);
+  const sequence = await db.invoiceSequence.findUniqueOrThrow({ where: { id: SEQUENCE_ID } });
+  const allocated = await allocateInvoiceNumber(sequence, (n) => isInvoiceNumberTaken(db, n));
+  return allocated.invoiceNumber;
+}
+
+/**
+ * Creates a new invoice with a server-assigned number. Never updates an existing invoice:
+ * when another admin took the previewed number first, the next free number is used.
+ */
+export async function createInvoiceFirstWins(
+  db: PrismaClient,
+  input: CreateInvoiceRequest,
+  actorUsername: string,
+): Promise<CreatedInvoice> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await db.$transaction(async (tx) => {
+        const sequence = await lockSequence(tx);
+        const allocated = await allocateInvoiceNumber(
+          sequence,
+          (n) => isInvoiceNumberTaken(tx, n),
+          input.previewedInvoiceNumber,
+        );
+        const draft: InvoiceDraft = { ...input.draft, invoiceNumber: allocated.invoiceNumber };
+
+        const created = await tx.invoice.create({
+          data: {
+            ...draftColumns(draft),
+            customerName: extractCustomerShortName(draft.messrs),
+            ket: input.ket ?? suggestKetFromLines(draft.lines, draft.containerSize),
+            tbk: input.tbk ?? '',
+            createdByUsername: actorUsername,
+            updatedByUsername: actorUsername,
+          },
+        });
+        await tx.invoiceSequence.update({
+          where: { id: SEQUENCE_ID },
+          data: { nextSeq: allocated.nextSeq },
+        });
+
+        return {
+          row: toRow(created),
+          assignedInvoiceNumber: allocated.invoiceNumber,
+          numberWasBumped: allocated.numberWasBumped,
+          version: created.version,
+        };
+      });
+    } catch (error) {
+      // A revision may rename an invoice onto the chosen number without taking the
+      // sequence lock; a fresh transaction then sees that number as taken and skips it.
+      if (attempt < MAX_CREATE_ATTEMPTS && isPrismaError(error, 'P2002')) {
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+/** Applies a full-draft revision only if nobody else revised the invoice since `expectedVersion`. */
+export async function reviseInvoice(
+  db: PrismaClient,
+  id: string,
+  input: ReviseInvoiceRequest,
+  actorUsername: string,
+): Promise<ReviseInvoiceResult> {
+  const { draft } = input;
+  try {
+    const updated = await db.invoice.update({
+      where: { id, version: input.expectedVersion },
+      data: {
+        ...draftColumns(draft),
+        customerName: extractCustomerShortName(draft.messrs) || undefined,
+        ket: input.ket ?? (suggestKetFromLines(draft.lines, draft.containerSize) || undefined),
+        tbk: input.tbk,
+        isRevised: true,
+        version: { increment: 1 },
+        updatedByUsername: actorUsername,
+      },
+    });
+    return { ok: true, row: toRow(updated), version: updated.version };
+  } catch (error) {
+    if (isPrismaError(error, 'P2002')) {
+      return { ok: false, code: 'INVOICE_NUMBER_TAKEN' };
+    }
+    if (isPrismaError(error, 'P2025')) {
+      const exists = await db.invoice.findUnique({ where: { id }, select: { id: true } });
+      return { ok: false, code: exists ? 'VERSION_CONFLICT' : 'NOT_FOUND' };
+    }
+    throw error;
+  }
+}
+
+export async function getInvoiceForRevision(
+  db: PrismaClient,
+  id: string,
+): Promise<InvoiceForRevision | null> {
+  const invoice = await db.invoice.findUnique({ where: { id } });
+  if (!invoice) {
+    return null;
+  }
+  return {
+    id: invoice.id,
+    invoiceNumber: invoice.invoiceNumber,
+    isRevised: invoice.isRevised,
+    version: invoice.version,
+    draft: readPayload(invoice),
+  };
+}
+
+export async function patchInvoiceMetadata(
+  db: PrismaClient,
+  id: string,
+  patch: PatchInvoiceMetadata,
+  actorUsername: string,
+): Promise<{ ok: true; row: PencatatanRow } | NotFound> {
+  try {
+    const updated = await db.invoice.update({
+      where: { id },
+      data: { ...patch, updatedByUsername: actorUsername },
+    });
+    return { ok: true, row: toRow(updated) };
+  } catch (error) {
+    if (isPrismaError(error, 'P2025')) {
+      return { ok: false, code: 'NOT_FOUND' };
+    }
+    throw error;
+  }
+}
+
+export async function deleteInvoice(
+  db: PrismaClient,
+  id: string,
+): Promise<{ ok: true } | NotFound> {
+  try {
+    await db.invoice.delete({ where: { id } });
+    return { ok: true };
+  } catch (error) {
+    if (isPrismaError(error, 'P2025')) {
+      return { ok: false, code: 'NOT_FOUND' };
+    }
+    throw error;
+  }
+}
+
+export function buildInvoiceWhere(
+  query: Pick<ListInvoicesQuery, 'month' | 'ppn' | 'q'>,
+): Prisma.InvoiceWhereInput {
+  const where: Prisma.InvoiceWhereInput = {};
+
+  if (query.ppn !== 'all') {
+    where.ppnEnabled = query.ppn === 'ppn';
+  }
+
+  if (query.month) {
+    const [year, month] = query.month.split('-').map(Number);
+    if (year !== undefined && month !== undefined) {
+      where.invoiceDate = {
+        gte: new Date(Date.UTC(year, month - 1, 1)),
+        lt: new Date(Date.UTC(year, month, 1)),
+      };
+    }
+  }
+
+  if (query.q) {
+    where.OR = [
+      // B-Tree (text_pattern_ops) indexes serve the prefix lookups.
+      { invoiceNumber: { startsWith: query.q } },
+      { referenceNumber: { startsWith: query.q } },
+      // GIN trigram index serves the case-insensitive substring search.
+      { customerName: { contains: query.q, mode: 'insensitive' } },
+    ];
+  }
+
+  return where;
+}
+
+export async function listInvoicesPaginated(
+  db: PrismaClient,
+  query: ListInvoicesQuery,
+): Promise<PencatatanPage> {
+  const where = buildInvoiceWhere(query);
+  const [invoices, totalCount, aggregate] = await Promise.all([
+    db.invoice.findMany({
+      where,
+      orderBy: [{ invoiceDate: 'asc' }, { invoiceNumber: 'asc' }],
+      skip: (query.page - 1) * query.pageSize,
+      take: query.pageSize,
+    }),
+    db.invoice.count({ where }),
+    db.invoice.aggregate({ where, _sum: { grandTotal: true } }),
+  ]);
+
+  return {
+    rows: invoices.map(toRow),
+    pagination: {
+      page: query.page,
+      pageSize: query.pageSize,
+      totalCount,
+      totalPages: Math.max(1, Math.ceil(totalCount / query.pageSize)),
+    },
+    summary: { grandTotal: bigIntToSafeNumber(aggregate._sum.grandTotal ?? 0n) },
+  };
+}

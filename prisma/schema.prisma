@@ -1,0 +1,76 @@
+datasource db {
+  provider   = "postgresql"
+  extensions = [pg_trgm]
+}
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+model Invoice {
+  id              String   @id @default(cuid())
+  invoiceNumber   String   @unique
+  referenceNumber String
+  customerName    String
+  invoiceDate     DateTime @db.Date
+  ppnEnabled      Boolean
+  grandTotal      BigInt
+  ket             String   @default("")
+  tbk             String   @default("")
+  isRevised       Boolean  @default(false)
+  version           Int      @default(1)
+  payload           Json
+  createdByUsername String   @default("")
+  updatedByUsername String   @default("")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([referenceNumber(ops: raw("text_pattern_ops"))])
+  @@index([invoiceDate])
+  @@index([invoiceNumber(ops: raw("text_pattern_ops"))])
+  @@index([customerName(ops: raw("gin_trgm_ops"))], type: Gin)
+}
+
+// Single row ("default") holding the continuous invoice numerator. It never resets per
+// month/year; locking this row serializes number allocation across all app instances.
+model InvoiceSequence {
+  id        String   @id @default("default")
+  nextSeq   Int      @default(1)
+  prefix    String   @default("")
+  padLength Int      @default(4)
+  updatedAt DateTime @updatedAt
+}
+
+model User {
+  id           String    @id @default(cuid())
+  username     String    @unique
+  displayName  String
+  passwordHash String
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  sessions     Session[]
+}
+
+// Only the SHA-256 digest of the session token is stored; the raw token lives solely
+// in the client's HttpOnly cookie.
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Customer {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  messrsLines String[]
+  createdAt   DateTime @default(now())
+}
