@@ -5,7 +5,9 @@ import {
   LCL_BINAKARYA_SAMPLE,
   PALLETS_INDOKOM_SAMPLE,
 } from './samples';
+import { createDefaultSettings } from './defaults';
 import {
+  appSettingsSchema,
   createInvoiceRequestSchema,
   invoiceSchema,
   listInvoicesQuerySchema,
@@ -142,5 +144,16 @@ describe('listInvoicesQuerySchema', () => {
     expect(listInvoicesQuerySchema.safeParse({ month: '2026-13' }).success).toBe(false);
     expect(listInvoicesQuerySchema.safeParse({ ppn: 'maybe' }).success).toBe(false);
     expect(listInvoicesQuerySchema.safeParse({ q: 'x'.repeat(81) }).success).toBe(false);
+  });
+});
+
+describe('appSettingsSchema', () => {
+  it('allows letterheadUnits from 0 up to 20 for tall physical letterheads', () => {
+    const base = createDefaultSettings();
+    expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: 0 }).success).toBe(true);
+    expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: 12 }).success).toBe(true);
+    expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: 20 }).success).toBe(true);
+    expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: -1 }).success).toBe(false);
+    expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: 21 }).success).toBe(false);
   });
 });

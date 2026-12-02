@@ -249,7 +249,7 @@ export const appSettingsSchema = z.object({
   ppnRateBps: z.number().int().min(0).max(10_000),
   pphRateBps: z.number().int().min(0).max(10_000).optional(),
   paperSize: z.enum(['LEGAL', 'A4']),
-  letterheadUnits: z.number().int().min(0).max(10),
+  letterheadUnits: z.number().int().min(0).max(20),
   presets: z.array(chargePresetSchema).max(30),
   palletsPresets: z.array(chargePresetSchema).max(30).optional(),
 });
