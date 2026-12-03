@@ -6,6 +6,7 @@ import type { FieldErrors, UseFormRegister, UseFormSetValue } from 'react-hook-f
 import { buildConsignmentText } from '../../logic/codes';
 import { formatShortDate } from '../../logic/dates';
 import type { ContainerEntry, InvoiceDraft, InvoiceTemplateType } from '../../types';
+import { MemoryCombobox } from '../MemoryCombobox';
 import {
   FieldError,
   FieldLabel,
@@ -15,6 +16,7 @@ import {
 } from './FormField';
 
 const PRESET_SIZES = ['20', '40', '45', 'LCL'] as const;
+const selectOptions = { shouldDirty: true, shouldValidate: true } as const;
 
 export function ShippingSection({
   templateType = 'fumigation',
@@ -26,6 +28,7 @@ export function ShippingSection({
   extraContainers = [],
   consignmentOverride,
   deliveryDate = '',
+  onSessionExpired,
 }: {
   templateType?: InvoiceTemplateType;
   register: UseFormRegister<InvoiceDraft>;
@@ -36,6 +39,7 @@ export function ShippingSection({
   extraContainers?: ContainerEntry[];
   consignmentOverride: string;
   deliveryDate?: string;
+  onSessionExpired: () => void;
 }) {
   const isPallets = templateType === 'pallets';
   const isPresetSize = PRESET_SIZES.includes(containerSize as (typeof PRESET_SIZES)[number]);
@@ -93,17 +97,17 @@ export function ShippingSection({
           <FieldError message={errors.commodity?.message} />
         </div>
 
-        <div>
-          <FieldLabel htmlFor="shipper">Shipper</FieldLabel>
-          <textarea
-            id="shipper"
-            rows={2}
-            placeholder={'PT INDOKOM CITRA PERSADA\nJL. INDUSTRI KM.2,5 SIDOKEPUNG - SIDOARJO'}
-            className={textareaClassName}
-            {...register('shipper')}
-          />
-          <FieldError message={errors.shipper?.message} />
-        </div>
+        <MemoryCombobox
+          id="shipper"
+          label="Shipper"
+          fieldType="SHIPPER"
+          multiline
+          placeholder={'PT INDOKOM CITRA PERSADA\nJL. INDUSTRI KM.2,5 SIDOKEPUNG - SIDOARJO'}
+          registration={register('shipper')}
+          onSelectValue={(value) => setValue('shipper', value, selectOptions)}
+          onSessionExpired={onSessionExpired}
+          error={errors.shipper?.message}
+        />
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
@@ -380,21 +384,29 @@ export function ShippingSection({
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="sm:col-span-2">
-          <FieldLabel htmlFor="shipper">Shipper</FieldLabel>
-          <textarea
+          <MemoryCombobox
             id="shipper"
-            rows={2}
+            label="Shipper"
+            fieldType="SHIPPER"
+            multiline
             placeholder={'PT. CAFAM BLESSING INDONESIA\nQQ. ...'}
-            className={textareaClassName}
-            {...register('shipper')}
+            registration={register('shipper')}
+            onSelectValue={(value) => setValue('shipper', value, selectOptions)}
+            onSessionExpired={onSessionExpired}
+            error={errors.shipper?.message}
           />
-          <FieldError message={errors.shipper?.message} />
         </div>
 
         <div className="sm:col-span-2">
-          <FieldLabel htmlFor="consignee">Consignee</FieldLabel>
-          <input id="consignee" type="text" className={inputClassName} {...register('consignee')} />
-          <FieldError message={errors.consignee?.message} />
+          <MemoryCombobox
+            id="consignee"
+            label="Consignee"
+            fieldType="CONSIGNEE"
+            registration={register('consignee')}
+            onSelectValue={(value) => setValue('consignee', value, selectOptions)}
+            onSessionExpired={onSessionExpired}
+            error={errors.consignee?.message}
+          />
         </div>
 
         <div>
@@ -409,17 +421,16 @@ export function ShippingSection({
           <FieldError message={errors.vessel?.message} />
         </div>
 
-        <div>
-          <FieldLabel htmlFor="destination">Destination</FieldLabel>
-          <input
-            id="destination"
-            type="text"
-            placeholder="NHAVA SHEVA, INDIA"
-            className={inputClassName}
-            {...register('destination')}
-          />
-          <FieldError message={errors.destination?.message} />
-        </div>
+        <MemoryCombobox
+          id="destination"
+          label="Destination"
+          fieldType="DESTINATION"
+          placeholder="NHAVA SHEVA, INDIA"
+          registration={register('destination')}
+          onSelectValue={(value) => setValue('destination', value, selectOptions)}
+          onSessionExpired={onSessionExpired}
+          error={errors.destination?.message}
+        />
       </div>
     </SectionCard>
   );

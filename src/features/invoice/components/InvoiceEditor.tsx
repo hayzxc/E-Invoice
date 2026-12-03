@@ -126,6 +126,7 @@ export function InvoiceEditor({
   >(null);
   const [session, setSession] = useState<EditorSession>({ mode: 'create' });
   const [sessionExpired, setSessionExpired] = useState(false);
+  const handleSessionExpired = useCallback(() => setSessionExpired(true), []);
   // 0 until a create session needs a number preview; bumped for each new create session.
   const [numberPreviewRequest, setNumberPreviewRequest] = useState(0);
 
@@ -756,6 +757,7 @@ export function InvoiceEditor({
               extraContainers={watchedDraft.extraContainers ?? []}
               consignmentOverride={watchedDraft.consignmentOverride}
               deliveryDate={watchedDraft.deliveryDate ?? ''}
+              onSessionExpired={handleSessionExpired}
             />
 
             {activeTemplateType === 'fumigation' ? (
