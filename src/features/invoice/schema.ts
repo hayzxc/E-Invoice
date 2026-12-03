@@ -245,6 +245,8 @@ export const fieldMemoryQuerySchema = z.object({
 
 export const fieldMemoryEntrySchema = z.object({ id: z.string(), value: z.string() });
 
+export const fieldMemoryIdSchema = z.string().min(1).max(64);
+
 export type CreateInvoiceRequest = z.infer<typeof createInvoiceRequestSchema>;
 export type ReviseInvoiceRequest = z.infer<typeof reviseInvoiceRequestSchema>;
 export type PatchInvoiceMetadata = z.infer<typeof patchInvoiceMetadataSchema>;
