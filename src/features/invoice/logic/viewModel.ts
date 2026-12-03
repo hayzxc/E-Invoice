@@ -33,6 +33,38 @@ function splitMultiline(text: string): string[] {
   return text.split(/\r?\n/).map((line) => line.trimEnd());
 }
 
+function singleRow(key: keyof typeof TEMPLATE_LABELS, valueLines: string[]): InvoiceDetailRow {
+  return {
+    key,
+    label: TEMPLATE_LABELS[key],
+    labelSize: 11,
+    valueLines,
+    valueSize: 11,
+    gapAfter: 1,
+  };
+}
+
+function datePlaceRow(
+  key: 'fumigationDatePlace' | 'deliveryDatePlace',
+  dateText: string,
+  place: string,
+  gapAfter: number,
+): InvoiceDetailRow | null {
+  const placeText = place.trim();
+  if (!dateText && !placeText) {
+    return null;
+  }
+  return {
+    key,
+    label: TEMPLATE_LABELS[key],
+    labelSize: 10,
+    valueLines: [dateText],
+    valueSize: 11,
+    ...(placeText ? { extra: { text: placeText, startsAtColumn: 'H' as const } } : {}),
+    gapAfter,
+  };
+}
+
 export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): InvoiceView {
   const isPallets = draft.templateType === 'pallets';
   const totals = computeTotals(draft);
@@ -46,39 +78,49 @@ export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): In
     draft.certificateDateLocale,
   );
 
-  const detailRows: InvoiceDetailRow[] = [
-    {
-      key: 'referenceNumber',
-      label: TEMPLATE_LABELS.referenceNumber,
-      labelSize: 11,
-      valueLines: [draft.referenceNumber.trim()],
-      valueSize: 11,
-      gapAfter: 1,
-    },
-    {
+  const consignmentText = isPallets
+    ? draft.consignmentOverride.trim()
+    : buildConsignmentText(
+        draft.containerCount,
+        draft.containerSize,
+        draft.consignmentOverride,
+        draft.extraContainers,
+      );
+
+  // Empty fields are left out entirely so the PDF never prints a label without a value.
+  const detailRows: InvoiceDetailRow[] = [];
+  const pushTextRow = (key: keyof typeof TEMPLATE_LABELS, value: string) => {
+    const text = value.trim();
+    if (text) {
+      detailRows.push(singleRow(key, [text]));
+    }
+  };
+  const pushLinesRow = (key: keyof typeof TEMPLATE_LABELS, lines: string[]) => {
+    if (lines.length > 0) {
+      detailRows.push(singleRow(key, lines));
+    }
+  };
+
+  pushTextRow('referenceNumber', draft.referenceNumber);
+
+  if (consignmentText) {
+    detailRows.push({
       key: 'consignment',
       label: TEMPLATE_LABELS.consignment,
       labelSize: 12,
-      valueLines: [
-        isPallets
-          ? draft.consignmentOverride.trim()
-          : buildConsignmentText(
-              draft.containerCount,
-              draft.containerSize,
-              draft.consignmentOverride,
-              draft.extraContainers,
-            ),
-      ],
+      valueLines: [consignmentText],
       valueSize: 11,
       gapAfter: commodityLines.length > 0 ? 0 : 1,
-    },
-  ];
+    });
+  }
 
   if (commodityLines.length > 0) {
+    // Without a printed consignment, the commodity carries the CONSIGMENT label itself.
+    const carriesLabel = consignmentText === '';
     detailRows.push({
       key: 'commodity',
-      label: '',
-      labelSize: 11,
+      label: carriesLabel ? TEMPLATE_LABELS.consignment : '',
+      labelSize: carriesLabel ? 12 : 11,
       valueLines: commodityLines,
       valueSize: 11,
       gapAfter: 1,
@@ -86,96 +128,37 @@ export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): In
   }
 
   if (isPallets) {
-    const deliveryPlace = (draft.deliveryPlace ?? '').trim();
-    detailRows.push(
-      {
-        key: 'shipper',
-        label: TEMPLATE_LABELS.shipper,
-        labelSize: 11,
-        valueLines: shipperLines.length > 0 ? shipperLines : [''],
-        valueSize: 11,
-        gapAfter: 1,
-      },
-      {
-        key: 'deliveryDatePlace',
-        label: TEMPLATE_LABELS.deliveryDatePlace,
-        labelSize: 10,
-        valueLines: [formatShortDate(draft.deliveryDate ?? '')],
-        valueSize: 11,
-        ...(deliveryPlace
-          ? {
-              extra: {
-                text: deliveryPlace,
-                startsAtColumn: 'H' as const,
-              },
-            }
-          : {}),
-        gapAfter: 1,
-      },
+    pushLinesRow('shipper', shipperLines);
+    const deliveryRow = datePlaceRow(
+      'deliveryDatePlace',
+      formatShortDate(draft.deliveryDate ?? ''),
+      draft.deliveryPlace ?? '',
+      1,
     );
+    if (deliveryRow) {
+      detailRows.push(deliveryRow);
+    }
   } else {
-    detailRows.push(
-      {
-        key: 'containerSeal',
-        label: TEMPLATE_LABELS.containerSeal,
-        labelSize: 11,
-        valueLines: sealLines.length > 0 ? sealLines : [''],
-        valueSize: 11,
-        gapAfter: 1,
-      },
-      {
-        key: 'shipper',
-        label: TEMPLATE_LABELS.shipper,
-        labelSize: 11,
-        valueLines: shipperLines.length > 0 ? shipperLines : [''],
-        valueSize: 11,
-        gapAfter: 1,
-      },
-      {
-        key: 'consignee',
-        label: TEMPLATE_LABELS.consignee,
-        labelSize: 11,
-        valueLines: [draft.consignee.trim()],
-        valueSize: 11,
-        gapAfter: 1,
-      },
-      {
-        key: 'vessel',
-        label: TEMPLATE_LABELS.vessel,
-        labelSize: 11,
-        valueLines: [draft.vessel.trim()],
-        valueSize: 11,
-        gapAfter: 1,
-      },
-      {
-        key: 'destination',
-        label: TEMPLATE_LABELS.destination,
-        labelSize: 11,
-        valueLines: [draft.destination.trim()],
-        valueSize: 11,
-        gapAfter: 1,
-      },
-      {
-        key: 'fumigationDatePlace',
-        label: TEMPLATE_LABELS.fumigationDatePlace,
-        labelSize: 10,
-        valueLines: [formatLongDate(draft.fumigationDate, 'en')],
-        valueSize: 11,
-        extra: {
-          text: draft.fumigationPlace.trim(),
-          startsAtColumn: 'H',
-        },
-        gapAfter: 0,
-      },
-      {
-        key: 'certificateNo',
-        label: TEMPLATE_LABELS.certificateNo,
-        labelSize: 11,
-        valueLines: [certificateText],
-        valueSize: certificateText.length > 45 ? 10 : 11,
-        gapAfter: 1,
-      },
+    pushLinesRow('containerSeal', sealLines);
+    pushLinesRow('shipper', shipperLines);
+    pushTextRow('consignee', draft.consignee);
+    pushTextRow('vessel', draft.vessel);
+    pushTextRow('destination', draft.destination);
+    const fumigationRow = datePlaceRow(
+      'fumigationDatePlace',
+      formatLongDate(draft.fumigationDate, 'en'),
+      draft.fumigationPlace,
+      0,
     );
+    if (fumigationRow) {
+      detailRows.push(fumigationRow);
+    }
+    if (certificateText) {
+      detailRows.push({
+        ...singleRow('certificateNo', [certificateText]),
+        valueSize: certificateText.length > 45 ? 10 : 11,
+      });
+    }
   }
 
   const pushLineFeeRows = (target: InvoiceFeeRow[], line: InvoiceDraft['lines'][number]) => {
@@ -278,8 +261,14 @@ export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): In
   const feeUnits = 1 + feeRows.length + 1;
   const totalUnits = 2;
   const sayUnits = Math.max(1, Math.ceil(say.length / 65)) + 2;
+  const bankRows = [
+    { label: TEMPLATE_LABELS.bankName, value: draft.bank.bankName.trim() },
+    { label: TEMPLATE_LABELS.accountName, value: draft.bank.accountName.trim() },
+    { label: TEMPLATE_LABELS.accountNo, value: draft.bank.accountNumber.trim() },
+  ].filter((row) => row.value !== '');
+
   const footerUnits = 3;
-  const bankUnits = 4;
+  const bankUnits = bankRows.length > 0 ? bankRows.length + 1 : 0;
 
   const estimatedUnits =
     settings.letterheadUnits +
@@ -328,13 +317,7 @@ export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): In
       initials: draft.preparerInitials.trim(),
       signerLines: SIGNER_LINES,
     },
-    bank: {
-      rows: [
-        { label: TEMPLATE_LABELS.bankName, value: draft.bank.bankName.trim() },
-        { label: TEMPLATE_LABELS.accountName, value: draft.bank.accountName.trim() },
-        { label: TEMPLATE_LABELS.accountNo, value: draft.bank.accountNumber.trim() },
-      ],
-    },
+    bank: { rows: bankRows },
     warnings,
   };
 }
