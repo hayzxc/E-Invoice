@@ -271,29 +271,33 @@ export function InvoiceDocument({
           </Cell>
         </View>
 
-        <Spacer units={1} />
+        {view.bank.rows.length > 0 ? (
+          <>
+            <Spacer units={1} />
 
-        <View style={styles.row}>
-          <Cell from="A" />
-          <Cell from="B" to="L">
-            <Text style={{ fontSize: 11 }}>{TEMPLATE_LABELS.paymentSentTo}</Text>
-          </Cell>
-        </View>
+            <View style={styles.row}>
+              <Cell from="A" />
+              <Cell from="B" to="L">
+                <Text style={{ fontSize: 11 }}>{TEMPLATE_LABELS.paymentSentTo}</Text>
+              </Cell>
+            </View>
 
-        {view.bank.rows.map((bankRow) => (
-          <View key={bankRow.label} style={styles.row}>
-            <Cell from="A" />
-            <Cell from="B" to="C">
-              <Text style={{ fontSize: 11 }}>{bankRow.label}</Text>
-            </Cell>
-            <Cell from="D">
-              <Text style={{ fontSize: 11 }}>:</Text>
-            </Cell>
-            <Cell from="E" to="L">
-              <Text style={{ fontSize: 11 }}>{bankRow.value}</Text>
-            </Cell>
-          </View>
-        ))}
+            {view.bank.rows.map((bankRow) => (
+              <View key={bankRow.label} style={styles.row}>
+                <Cell from="A" />
+                <Cell from="B" to="C">
+                  <Text style={{ fontSize: 11 }}>{bankRow.label}</Text>
+                </Cell>
+                <Cell from="D">
+                  <Text style={{ fontSize: 11 }}>:</Text>
+                </Cell>
+                <Cell from="E" to="L">
+                  <Text style={{ fontSize: 11 }}>{bankRow.value}</Text>
+                </Cell>
+              </View>
+            ))}
+          </>
+        ) : null}
       </Page>
     </Document>
   );

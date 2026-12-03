@@ -390,6 +390,11 @@ export function InvoiceEditor({
     setPendingAction(null);
   };
 
+  // The header switch and the fee-section switch are two views of this one field; the number
+  // preview effect follows it to the matching PPN / Non-PPN sequence.
+  const handlePpnChange = (next: boolean) =>
+    setValue('ppnEnabled', next, { shouldDirty: true, shouldValidate: true });
+
   const recordMessrsMemory = useCallback((lines: string[]) => {
     setMessrsMemory((prev) => {
       const next = upsertMessrsMemory(prev, lines);
@@ -733,6 +738,9 @@ export function InvoiceEditor({
               register={register}
               errors={errors}
               invoiceDate={watchedDraft.invoiceDate}
+              ppnEnabled={watchedDraft.ppnEnabled}
+              ppnRateBps={watchedDraft.ppnRateBps}
+              onPpnChange={handlePpnChange}
             />
 
             <MessrsSection
@@ -795,9 +803,7 @@ export function InvoiceEditor({
               pphEnabled={Boolean(watchedDraft.pphEnabled)}
               pphRateBps={watchedDraft.pphRateBps ?? settings.pphRateBps ?? 200}
               errors={errors}
-              onPpnToggle={(next) =>
-                setValue('ppnEnabled', next, { shouldDirty: true, shouldValidate: true })
-              }
+              onPpnToggle={handlePpnChange}
               onPphToggle={(next) =>
                 setValue('pphEnabled', next, { shouldDirty: true, shouldValidate: true })
               }
