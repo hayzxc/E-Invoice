@@ -163,13 +163,30 @@ describe('POST /api/invoices', () => {
 });
 
 describe('GET /api/invoices/next-number', () => {
-  it('returns the suggested number', async () => {
-    vi.mocked(service.previewNextInvoiceNumber).mockResolvedValue('0042');
+  it('returns the suggested number of the PPN sequence', async () => {
+    vi.mocked(service.previewNextInvoiceNumber).mockResolvedValue('26120007');
+
+    const res = await GET_NEXT_NUMBER(get('http://localhost/api/invoices/next-number?ppn=true'));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ suggestedInvoiceNumber: '26120007', ppnEnabled: true });
+    expect(service.previewNextInvoiceNumber).toHaveBeenCalledWith(expect.anything(), true);
+  });
+
+  it('previews the Non-PPN sequence when the tax mode is omitted', async () => {
+    vi.mocked(service.previewNextInvoiceNumber).mockResolvedValue('26125003');
 
     const res = await GET_NEXT_NUMBER(get('http://localhost/api/invoices/next-number'));
 
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ suggestedInvoiceNumber: '0042' });
+    expect(await res.json()).toEqual({ suggestedInvoiceNumber: '26125003', ppnEnabled: false });
+    expect(service.previewNextInvoiceNumber).toHaveBeenCalledWith(expect.anything(), false);
+  });
+
+  it('rejects an unknown tax mode with 400', async () => {
+    const res = await GET_NEXT_NUMBER(get('http://localhost/api/invoices/next-number?ppn=yes'));
+
+    expect(res.status).toBe(400);
+    expect(service.previewNextInvoiceNumber).not.toHaveBeenCalled();
   });
 
   it('returns 503 when the database is unavailable', async () => {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MemoryFieldType } from '@/generated/prisma/enums';
 import { MONEY_LIMIT } from './constants';
 import { isValidIsoDate } from './logic/dates';
 import { computeTotals } from './logic/totals';
@@ -227,10 +228,29 @@ export const listInvoicesQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(MAX_INVOICE_PAGE_SIZE).default(50),
 });
 
+export const nextInvoiceNumberQuerySchema = z.object({
+  ppn: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+});
+
+export const MAX_FIELD_MEMORY_RESULTS = 25;
+
+export const fieldMemoryQuerySchema = z.object({
+  type: z.nativeEnum(MemoryFieldType),
+  q: z.string().trim().max(100).default(''),
+  limit: z.coerce.number().int().min(1).max(MAX_FIELD_MEMORY_RESULTS).default(15),
+});
+
+export const fieldMemoryEntrySchema = z.object({ id: z.string(), value: z.string() });
+
 export type CreateInvoiceRequest = z.infer<typeof createInvoiceRequestSchema>;
 export type ReviseInvoiceRequest = z.infer<typeof reviseInvoiceRequestSchema>;
 export type PatchInvoiceMetadata = z.infer<typeof patchInvoiceMetadataSchema>;
 export type ListInvoicesQuery = z.infer<typeof listInvoicesQuerySchema>;
+export type FieldMemoryQuery = z.infer<typeof fieldMemoryQuerySchema>;
+export type FieldMemoryEntry = z.infer<typeof fieldMemoryEntrySchema>;
 
 export const chargePresetSchema = z.object({
   id: z.string().min(1),
