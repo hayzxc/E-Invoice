@@ -1,4 +1,4 @@
-import type { ChargePreset, InvoiceLine } from '../types';
+import type { ChargePreset, InvoiceDraft, InvoiceLine } from '../types';
 
 export const MAX_INVOICE_LINES = 20;
 
@@ -9,9 +9,25 @@ export function createLineId(): string {
   return `line-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export type ConsignmentSyncInput = Pick<
+  InvoiceDraft,
+  'containerCount' | 'containerSize' | 'extraContainers'
+>;
+
+function cleanContainerSize(size: string): string {
+  return size.trim().replace(/'$/, '');
+}
+
+export function formatContainerUnitLabel(size: string): string {
+  const cleanSize = cleanContainerSize(size);
+  if (cleanSize.toUpperCase() === 'LCL') {
+    return 'LCL';
+  }
+  return cleanSize ? `${cleanSize}'` : '';
+}
+
 export function resolvePresetPrice(preset: ChargePreset, containerSize: string): number {
-  const cleanSize = containerSize.trim().replace(/'$/, '');
-  const byContainer = preset.suggestedPriceByContainer?.[cleanSize];
+  const byContainer = preset.suggestedPriceByContainer?.[cleanContainerSize(containerSize)];
   return byContainer ?? preset.suggestedPrice ?? 0;
 }
 
@@ -32,16 +48,15 @@ export function buildLineFromPreset(
     };
   }
 
-  const cleanSize = containerSize.trim().replace(/'$/, '');
-  const containerUnitLabel =
-    cleanSize.toUpperCase() === 'LCL' ? 'LCL' : cleanSize ? `${cleanSize}'` : '';
   return {
     id,
     description: preset.label,
     showQty: preset.showQty,
     quantity: 1,
-    unitLabel: preset.unitLabelFromContainer ? containerUnitLabel : (preset.defaultUnitLabel ?? ''),
-    unitPrice: resolvePresetPrice(preset, cleanSize),
+    unitLabel: preset.unitLabelFromContainer
+      ? formatContainerUnitLabel(containerSize)
+      : (preset.defaultUnitLabel ?? ''),
+    unitPrice: resolvePresetPrice(preset, containerSize),
     taxable: preset.taxable,
   };
 }
@@ -116,7 +131,7 @@ export function upsertPresetFromLine(
     return { presets, status: 'invalid' };
   }
 
-  const cleanSize = containerSize.trim().replace(/'$/, '');
+  const cleanSize = cleanContainerSize(containerSize);
   const cleanUnitLabel = line.showQty ? line.unitLabel.trim().slice(0, 6) : '';
   const suggestedPrice = line.unitPrice !== 0 ? line.unitPrice : null;
 
@@ -174,7 +189,7 @@ export function isPresetActiveInLines(lines: InvoiceLine[], preset: ChargePreset
 export function togglePresetLine(
   lines: InvoiceLine[],
   preset: ChargePreset,
-  containerSize: string,
+  consignment: ConsignmentSyncInput,
 ): InvoiceLine[] {
   const target = preset.label.trim().toLowerCase();
   const existingIndex = lines.findIndex((line) => line.description.trim().toLowerCase() === target);
@@ -187,42 +202,132 @@ export function togglePresetLine(
     return lines;
   }
 
-  return [...lines, buildLineFromPreset(preset, containerSize)];
+  const added = [...lines, buildLineFromPreset(preset, consignment.containerSize)];
+  return preset.unitLabelFromContainer
+    ? syncContainerFumigationLines(added, [preset], consignment)
+    : added;
 }
 
+type ContainerGroup = { size: string; unitLabel: string; count: number };
+
+/** One group per printed unit label; entries of the same size are summed, LCL bills as 1. */
+function toContainerGroups(consignment: ConsignmentSyncInput): ContainerGroup[] {
+  const entries = [
+    { count: consignment.containerCount, size: consignment.containerSize },
+    ...(consignment.extraContainers ?? []),
+  ];
+  const groups: ContainerGroup[] = [];
+  for (const entry of entries) {
+    const size = cleanContainerSize(entry.size);
+    if (!size) {
+      continue;
+    }
+    const unitLabel = formatContainerUnitLabel(size);
+    const isValidCount = Number.isInteger(entry.count) && entry.count >= 1;
+    const count = unitLabel === 'LCL' || !isValidCount ? 1 : entry.count;
+    const sameSize = groups.find((group) => group.unitLabel === unitLabel);
+    if (!sameSize) {
+      groups.push({ size, unitLabel, count });
+    } else if (unitLabel !== 'LCL') {
+      sameSize.count += count;
+    }
+  }
+  return groups;
+}
+
+/**
+ * Pairs each container group with a Fumigation line: first by identical unit label, then the
+ * remaining groups take the remaining lines in order (a size change). Groups left over need a
+ * new line; lines left over keep their content.
+ */
+function assignGroupsToLines(
+  lines: InvoiceLine[],
+  lineIndexes: number[],
+  groups: ContainerGroup[],
+): { assignments: Map<number, ContainerGroup>; unassignedGroups: ContainerGroup[] } {
+  const freeIndexes = [...lineIndexes];
+  const assignments = new Map<number, ContainerGroup>();
+  const assign = (idx: number, group: ContainerGroup) => {
+    assignments.set(idx, group);
+    freeIndexes.splice(freeIndexes.indexOf(idx), 1);
+  };
+
+  const sizeChangedGroups: ContainerGroup[] = [];
+  for (const group of groups) {
+    const idx = freeIndexes.find((i) => lines[i]?.unitLabel.trim() === group.unitLabel);
+    if (idx === undefined) {
+      sizeChangedGroups.push(group);
+    } else {
+      assign(idx, group);
+    }
+  }
+
+  const unassignedGroups: ContainerGroup[] = [];
+  for (const group of sizeChangedGroups) {
+    const idx = freeIndexes[0];
+    if (idx === undefined) {
+      unassignedGroups.push(group);
+    } else {
+      assign(idx, group);
+    }
+  }
+  return { assignments, unassignedGroups };
+}
+
+function presetPrices(preset: ChargePreset): Set<number> {
+  const prices = new Set<number>(Object.values(preset.suggestedPriceByContainer ?? {}));
+  if (preset.suggestedPrice !== null) {
+    prices.add(preset.suggestedPrice);
+  }
+  return prices;
+}
+
+/**
+ * Keeps the container-linked (Fumigation) lines in step with the consignment: quantity and unit
+ * label follow each container size. A price the admin typed is kept, so the amount becomes
+ * count × that price; an empty or preset price moves to the preset price of the new size.
+ * Fumigation is never added to an invoice that does not already charge it.
+ */
 export function syncContainerFumigationLines(
   lines: InvoiceLine[],
   presets: ChargePreset[],
-  nextContainerSize: string,
+  consignment: ConsignmentSyncInput,
 ): InvoiceLine[] {
-  const fumigationPreset = presets.find((p) => p.unitLabelFromContainer);
-  if (!fumigationPreset) {
+  const preset = presets.find((p) => p.unitLabelFromContainer);
+  if (!preset) {
+    return lines;
+  }
+  const presetLabel = normalizeLabel(preset.label);
+  const fumigationIndexes = lines.flatMap((line, idx) =>
+    line.showQty && normalizeLabel(line.description) === presetLabel ? [idx] : [],
+  );
+  const groups = toContainerGroups(consignment);
+  if (fumigationIndexes.length === 0 || groups.length === 0) {
     return lines;
   }
 
-  const cleanSize = nextContainerSize.trim().replace(/'$/, '');
-  const nextUnitLabel =
-    cleanSize.toUpperCase() === 'LCL' ? 'LCL' : cleanSize ? `${cleanSize}'` : '';
-  const knownPrices = new Set<number>(
-    Object.values(fumigationPreset.suggestedPriceByContainer ?? {}),
-  );
-  if (fumigationPreset.suggestedPrice !== null) {
-    knownPrices.add(fumigationPreset.suggestedPrice);
-  }
-  const nextPrice = fumigationPreset.suggestedPriceByContainer?.[cleanSize];
-
-  return lines.map((line) => {
-    if (
-      line.description.trim().toLowerCase() !== fumigationPreset.label.trim().toLowerCase() ||
-      !line.showQty
-    ) {
-      return line;
-    }
-    const shouldUpdatePrice = nextPrice !== undefined && knownPrices.has(line.unitPrice);
+  const knownPrices = presetPrices(preset);
+  const applyGroup = (line: InvoiceLine, group: ContainerGroup): InvoiceLine => {
+    const sizePrice = preset.suggestedPriceByContainer?.[group.size];
+    const hasCustomPrice = line.unitPrice !== 0 && !knownPrices.has(line.unitPrice);
     return {
       ...line,
-      unitLabel: nextUnitLabel,
-      unitPrice: shouldUpdatePrice ? nextPrice : line.unitPrice,
+      quantity: group.count,
+      unitLabel: group.unitLabel,
+      unitPrice: sizePrice === undefined || hasCustomPrice ? line.unitPrice : sizePrice,
     };
+  };
+
+  const { assignments, unassignedGroups } = assignGroupsToLines(lines, fumigationIndexes, groups);
+  const synced = lines.map((line, idx) => {
+    const group = assignments.get(idx);
+    return group ? applyGroup(line, group) : line;
   });
+
+  const room = Math.max(0, MAX_INVOICE_LINES - synced.length);
+  const addedLines = unassignedGroups
+    .slice(0, room)
+    .map((group) => ({ ...buildLineFromPreset(preset, group.size), quantity: group.count }));
+  const insertAt = Math.max(...fumigationIndexes) + 1;
+  return [...synced.slice(0, insertAt), ...addedLines, ...synced.slice(insertAt)];
 }

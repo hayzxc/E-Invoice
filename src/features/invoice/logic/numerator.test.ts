@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { allocateInvoiceNumber, formatContinuousInvoiceNumber } from './numerator';
+import {
+  DEFAULT_SEQUENCE_SEEDS,
+  allocateInvoiceNumber,
+  formatContinuousInvoiceNumber,
+  sequenceIdForTax,
+} from './numerator';
 
 const plain = { prefix: '', padLength: 4 };
 
@@ -75,5 +80,27 @@ describe('allocateInvoiceNumber', () => {
     await expect(
       allocateInvoiceNumber({ nextSeq: 1, ...plain }, async () => true),
     ).rejects.toThrow();
+  });
+});
+
+describe('sequenceIdForTax', () => {
+  it('maps the tax mode to its own sequence row', () => {
+    expect(sequenceIdForTax(true)).toBe('ppn');
+    expect(sequenceIdForTax(false)).toBe('non-ppn');
+  });
+});
+
+describe('DEFAULT_SEQUENCE_SEEDS', () => {
+  it('starts PPN invoices at 26120001', async () => {
+    const result = await allocateInvoiceNumber(DEFAULT_SEQUENCE_SEEDS.ppn, async () => false);
+    expect(result.invoiceNumber).toBe('26120001');
+  });
+
+  it('starts Non-PPN invoices at 26125001', async () => {
+    const result = await allocateInvoiceNumber(
+      DEFAULT_SEQUENCE_SEEDS['non-ppn'],
+      async () => false,
+    );
+    expect(result.invoiceNumber).toBe('26125001');
   });
 });

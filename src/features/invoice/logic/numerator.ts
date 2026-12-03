@@ -11,6 +11,18 @@ export type AllocatedInvoiceNumber = {
   numberWasBumped: boolean;
 };
 
+export type InvoiceSequenceKind = 'ppn' | 'non-ppn';
+
+export function sequenceIdForTax(ppnEnabled: boolean): InvoiceSequenceKind {
+  return ppnEnabled ? 'ppn' : 'non-ppn';
+}
+
+// Starting points of the two independent archive sequences; the migration seeds the same values.
+export const DEFAULT_SEQUENCE_SEEDS: Record<InvoiceSequenceKind, SequenceState> = {
+  ppn: { nextSeq: 26120001, prefix: '', padLength: 8 },
+  'non-ppn': { nextSeq: 26125001, prefix: '', padLength: 8 },
+};
+
 const MAX_INVOICE_NUMBER_LENGTH = 20;
 const MAX_SKIPPED_NUMBERS = 1000;
 

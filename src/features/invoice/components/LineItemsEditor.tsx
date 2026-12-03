@@ -24,6 +24,7 @@ import {
   isLineMatchingPreset,
   isPresetActiveInLines,
   togglePresetLine,
+  type ConsignmentSyncInput,
 } from '../logic/presetLines';
 import type {
   ChargePreset,
@@ -96,7 +97,7 @@ export function LineItemsEditor({
   onChangeOurFeeTitle,
   lines,
   presets,
-  containerSize,
+  consignment,
   ppnEnabled,
   ppnRateBps,
   pphEnabled = false,
@@ -117,7 +118,7 @@ export function LineItemsEditor({
   onChangeOurFeeTitle?: (next: string) => void;
   lines: InvoiceLine[];
   presets: ChargePreset[];
-  containerSize: string;
+  consignment: ConsignmentSyncInput;
   ppnEnabled: boolean;
   ppnRateBps: number;
   pphEnabled?: boolean;
@@ -140,14 +141,14 @@ export function LineItemsEditor({
   const [templateNameInput, setTemplateNameInput] = useState('');
 
   const handleTogglePreset = (preset: ChargePreset) => {
-    onChangeLines(togglePresetLine(lines, preset, containerSize));
+    onChangeLines(togglePresetLine(lines, preset, consignment));
   };
 
   const addEmptyLine = () => {
     if (atMaxLines) {
       return;
     }
-    onChangeLines([...lines, buildLineFromPreset(undefined, containerSize)]);
+    onChangeLines([...lines, buildLineFromPreset(undefined, consignment.containerSize)]);
   };
 
   const updateLine = (index: number, patch: Partial<InvoiceLine>) => {
@@ -385,7 +386,7 @@ export function LineItemsEditor({
                           const matchedPreset = findMatchingPreset(presets, line.description);
                           const isSaved =
                             matchedPreset !== undefined &&
-                            isLineMatchingPreset(line, matchedPreset, containerSize);
+                            isLineMatchingPreset(line, matchedPreset, consignment.containerSize);
 
                           return (
                             <button

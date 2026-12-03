@@ -18,7 +18,11 @@ import {
   upsertMessrsMemory,
   type MessrsMemoryEntry,
 } from '../logic/messrsMemory';
-import { syncContainerFumigationLines, upsertPresetFromLine } from '../logic/presetLines';
+import {
+  syncContainerFumigationLines,
+  upsertPresetFromLine,
+  type ConsignmentSyncInput,
+} from '../logic/presetLines';
 import { computeTotals } from '../logic/totals';
 import { buildInvoiceView } from '../logic/viewModel';
 import { PALLETS_PRESETS } from '../presets';
@@ -76,6 +80,14 @@ function countFormErrors(obj: unknown): number {
     return 1;
   }
   return Object.values(obj).reduce<number>((sum, val) => sum + countFormErrors(val), 0);
+}
+
+function consignmentSignature(consignment: ConsignmentSyncInput): string {
+  return JSON.stringify([
+    consignment.containerCount,
+    consignment.containerSize,
+    consignment.extraContainers ?? [],
+  ]);
 }
 
 function hasFormContent(draft: InvoiceDraft): boolean {
@@ -139,26 +151,54 @@ export function InvoiceEditor({
 
   const watchedDraft = useWatch({ control }) as InvoiceDraft;
 
+  const activeTemplateType: InvoiceTemplateType = watchedDraft.templateType ?? defaultTemplateType;
+
   const [debouncedDraft, setDebouncedDraft] = useState<InvoiceDraft>(watchedDraft);
   const initializedRef = useRef(false);
-  const prevContainerSizeRef = useRef(watchedDraft.containerSize);
+  const syncedConsignmentRef = useRef('');
 
+  // Every draft put into the form marks its consignment as already synced, so opening a saved
+  // invoice never rewrites its Fumigation lines; only a later Consignment edit does.
+  const loadDraftIntoForm = useCallback(
+    (draft: InvoiceDraft) => {
+      syncedConsignmentRef.current = consignmentSignature(draft);
+      reset(draft);
+      setDebouncedDraft(draft);
+    },
+    [reset],
+  );
+
+  // Declared before the loading effect: on mount it must still see initializedRef as false.
   useEffect(() => {
     if (!initializedRef.current) {
-      prevContainerSizeRef.current = watchedDraft.containerSize;
       return;
     }
-    if (prevContainerSizeRef.current === watchedDraft.containerSize) {
+    const consignment = {
+      containerCount: watchedDraft.containerCount,
+      containerSize: watchedDraft.containerSize,
+      extraContainers: watchedDraft.extraContainers,
+    };
+    const signature = consignmentSignature(consignment);
+    if (signature === syncedConsignmentRef.current) {
       return;
     }
-    prevContainerSizeRef.current = watchedDraft.containerSize;
-    const synced = syncContainerFumigationLines(
-      watchedDraft.lines,
-      settings.presets,
-      watchedDraft.containerSize,
-    );
-    setValue('lines', synced, { shouldDirty: true, shouldValidate: true });
-  }, [watchedDraft.containerSize, watchedDraft.lines, settings.presets, setValue]);
+    syncedConsignmentRef.current = signature;
+    if (activeTemplateType === 'pallets') {
+      return;
+    }
+    const synced = syncContainerFumigationLines(watchedDraft.lines, settings.presets, consignment);
+    if (synced !== watchedDraft.lines) {
+      setValue('lines', synced, { shouldDirty: true, shouldValidate: true });
+    }
+  }, [
+    activeTemplateType,
+    watchedDraft.containerCount,
+    watchedDraft.containerSize,
+    watchedDraft.extraContainers,
+    watchedDraft.lines,
+    settings.presets,
+    setValue,
+  ]);
 
   // Preview only: the server assigns the final number on save (first save wins).
   const showNextInvoiceNumber = useCallback(async () => {
@@ -180,8 +220,7 @@ export function InvoiceEditor({
     if (loadedDraft.corrupted) {
       setToastMessage('Draft tersimpan rusak dan telah dikembalikan ke bawaan.');
     }
-    reset(loadedDraft.draft);
-    setDebouncedDraft(loadedDraft.draft);
+    loadDraftIntoForm(loadedDraft.draft);
     initializedRef.current = true;
 
     const editId = new URLSearchParams(window.location.search).get('editId');
@@ -199,12 +238,11 @@ export function InvoiceEditor({
         setToastMessage('Gagal memuat invoice untuk direvisi.');
         return;
       }
-      reset(loaded.draft);
-      setDebouncedDraft(loaded.draft);
+      loadDraftIntoForm(loaded.draft);
       setSession(loaded.session);
       setToastMessage(`Mode revisi: Invoice ${loaded.session.originalInvoiceNumber} dimuat.`);
     })();
-  }, [defaultTemplateType, reset, showNextInvoiceNumber]);
+  }, [defaultTemplateType, loadDraftIntoForm, showNextInvoiceNumber]);
 
   useEffect(() => {
     if (!toastMessage) {
@@ -265,18 +303,15 @@ export function InvoiceEditor({
 
   const liveTotals = useMemo(() => computeTotals(watchedDraft), [watchedDraft]);
 
-  const activeTemplateType: InvoiceTemplateType = watchedDraft.templateType ?? defaultTemplateType;
-
   const startCreateSession = useCallback(
     (draft: InvoiceDraft) => {
-      reset(draft);
-      setDebouncedDraft(draft);
+      loadDraftIntoForm(draft);
       setValidationSummary(null);
       setSession({ mode: 'create' });
       window.history.replaceState(null, '', window.location.pathname);
       void showNextInvoiceNumber();
     },
-    [reset, showNextInvoiceNumber],
+    [loadDraftIntoForm, showNextInvoiceNumber],
   );
 
   const applyNewInvoice = useCallback(() => {
@@ -732,7 +767,11 @@ export function InvoiceEditor({
                   ? (settings.palletsPresets ?? PALLETS_PRESETS)
                   : settings.presets
               }
-              containerSize={watchedDraft.containerSize}
+              consignment={{
+                containerCount: watchedDraft.containerCount,
+                containerSize: watchedDraft.containerSize,
+                extraContainers: watchedDraft.extraContainers,
+              }}
               ppnEnabled={watchedDraft.ppnEnabled}
               ppnRateBps={watchedDraft.ppnRateBps}
               pphEnabled={Boolean(watchedDraft.pphEnabled)}
