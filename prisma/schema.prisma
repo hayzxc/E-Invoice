@@ -33,8 +33,9 @@ model Invoice {
   @@index([customerName(ops: raw("gin_trgm_ops"))], type: Gin)
 }
 
-// Single row ("default") holding the continuous invoice numerator. It never resets per
-// month/year; locking this row serializes number allocation across all app instances.
+// One row per tax mode ("ppn", "non-ppn") holding its continuous invoice numerator. It never
+// resets per month/year; locking a row serializes number allocation for that sequence across
+// all app instances. The legacy "default" row is kept only as migration history.
 model InvoiceSequence {
   id        String   @id @default("default")
   nextSeq   Int      @default(1)
@@ -66,6 +67,27 @@ model Session {
 
   @@index([userId])
   @@index([expiresAt])
+}
+
+enum MemoryFieldType {
+  SHIPPER
+  CONSIGNEE
+  DESTINATION
+}
+
+// Shared autocomplete directory for shipper/consignee/destination, recorded when an invoice is
+// saved. normValue (trimmed, collapsed whitespace, lowercase) makes near-duplicates one entry.
+model FieldMemory {
+  id         String          @id @default(cuid())
+  fieldType  MemoryFieldType
+  value      String
+  normValue  String
+  usageCount Int             @default(1)
+  lastUsedAt DateTime        @default(now())
+  createdAt  DateTime        @default(now())
+
+  @@unique([fieldType, normValue])
+  @@index([fieldType, lastUsedAt(sort: Desc)])
 }
 
 model Customer {
