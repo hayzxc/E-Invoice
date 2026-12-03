@@ -126,6 +126,8 @@ export function InvoiceEditor({
   >(null);
   const [session, setSession] = useState<EditorSession>({ mode: 'create' });
   const [sessionExpired, setSessionExpired] = useState(false);
+  // 0 until a create session needs a number preview; bumped for each new create session.
+  const [numberPreviewRequest, setNumberPreviewRequest] = useState(0);
 
   const sampleMenuRef = useRef<HTMLDivElement>(null);
   const formContainerRef = useRef<HTMLDivElement>(null);
@@ -200,14 +202,28 @@ export function InvoiceEditor({
     setValue,
   ]);
 
-  // Preview only: the server assigns the final number on save (first save wins).
-  const showNextInvoiceNumber = useCallback(async () => {
-    const suggested = await fetchNextInvoiceNumber();
-    if (suggested.status === 'unauthenticated') {
-      setSessionExpired(true);
+  // Preview only: the server assigns the final number on save (first save wins). Re-runs for every
+  // new create session and every PPN switch; aborting the previous request keeps a slow answer for
+  // the other tax mode from overwriting the current one.
+  useEffect(() => {
+    if (numberPreviewRequest === 0 || session.mode !== 'create') {
+      return;
     }
-    setValue('invoiceNumber', suggested.status === 'ok' ? suggested.invoiceNumber : '');
-  }, [setValue]);
+    const controller = new AbortController();
+    void (async () => {
+      const suggested = await fetchNextInvoiceNumber(watchedDraft.ppnEnabled, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) {
+        return;
+      }
+      if (suggested.status === 'unauthenticated') {
+        setSessionExpired(true);
+      }
+      setValue('invoiceNumber', suggested.status === 'ok' ? suggested.invoiceNumber : '');
+    })();
+    return () => controller.abort();
+  }, [numberPreviewRequest, session.mode, watchedDraft.ppnEnabled, setValue]);
 
   useEffect(() => {
     const loadedSettings = loadSettings();
@@ -225,7 +241,7 @@ export function InvoiceEditor({
 
     const editId = new URLSearchParams(window.location.search).get('editId');
     if (!editId) {
-      void showNextInvoiceNumber();
+      setNumberPreviewRequest((request) => request + 1);
       return;
     }
     void (async () => {
@@ -242,7 +258,7 @@ export function InvoiceEditor({
       setSession(loaded.session);
       setToastMessage(`Mode revisi: Invoice ${loaded.session.originalInvoiceNumber} dimuat.`);
     })();
-  }, [defaultTemplateType, loadDraftIntoForm, showNextInvoiceNumber]);
+  }, [defaultTemplateType, loadDraftIntoForm]);
 
   useEffect(() => {
     if (!toastMessage) {
@@ -309,9 +325,9 @@ export function InvoiceEditor({
       setValidationSummary(null);
       setSession({ mode: 'create' });
       window.history.replaceState(null, '', window.location.pathname);
-      void showNextInvoiceNumber();
+      setNumberPreviewRequest((request) => request + 1);
     },
-    [loadDraftIntoForm, showNextInvoiceNumber],
+    [loadDraftIntoForm],
   );
 
   const applyNewInvoice = useCallback(() => {
