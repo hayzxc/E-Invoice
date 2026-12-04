@@ -2,13 +2,24 @@ import React from 'react';
 import { Document, Page, StyleSheet, Text, View, type DocumentProps } from '@react-pdf/renderer';
 import { TEMPLATE_LABELS } from '../constants';
 import type { InvoiceView } from '../types';
-import { type ColumnLetter, spanWidthPercent } from './columns';
+import { type ColumnLetter, spanWidthNumber, spanWidthPercent } from './columns';
 import { ensurePdfFontsRegistered } from './fonts';
 
 ensurePdfFontsRegistered();
 
 const ROW_UNIT_PT = 15;
 const QTY_COLUMN_F_MAX_CHARS = 3;
+// Column I fits "Rp" + up to 9 chars (e.g. "1.000.000") at 11pt; longer prices
+// ("10.000.000", "430.419.000") borrow the empty column J for every fee row so
+// the price column stays aligned.
+const PRICE_COLUMN_I_MAX_CHARS = 9;
+// Empty columns J..K (15.5%) are the slack that long values borrow from.
+const FREE_SLACK_PERCENT = spanWidthNumber('J', 'K');
+const PRICE_EXTRA_PERCENT = spanWidthNumber('J');
+// Conservative estimate for Carlito 11pt on the narrowest content width (A4).
+const CHAR_WIDTH_PT = 5.6;
+const DESCRIPTION_QTY_GAP_PT = 8;
+const CONTENT_WIDTH_PT = 595.28 - 2 * 50.4;
 
 const styles = StyleSheet.create({
   page: {
@@ -41,6 +52,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingRight: 2,
   },
+  currencySymbol: {
+    flexShrink: 0,
+    marginRight: 3,
+  },
   totalOuterBox: {
     borderTopWidth: 0.75,
     borderTopColor: '#000000',
@@ -59,13 +74,37 @@ const styles = StyleSheet.create({
 function Cell({
   from,
   to = from,
+  extra = 0,
   children,
 }: {
   from: ColumnLetter;
   to?: ColumnLetter;
+  /** Percent added to (or, if negative, removed from) the column span. */
+  extra?: number;
   children?: React.ReactNode;
 }) {
-  return <View style={{ width: spanWidthPercent(from, to) }}>{children}</View>;
+  const width =
+    extra === 0
+      ? spanWidthPercent(from, to)
+      : `${(spanWidthNumber(from, to) + extra).toFixed(2)}%`;
+  return <View style={{ width }}>{children}</View>;
+}
+
+/**
+ * Extra width (percent) the description+qty area (E..F) needs so a long qty
+ * does not overlap its description. Every fee row shifts by the same amount
+ * so the X / unit / price columns stay aligned.
+ */
+function qtyExtraPercent(view: InvoiceView, maxExtra: number): number {
+  let neededPt = 0;
+  for (const fee of view.feeRows) {
+    if (fee.kind === 'heading' || fee.qtyPrefix) continue;
+    if (fee.qtyText.length <= QTY_COLUMN_F_MAX_CHARS) continue;
+    const pt = (fee.description.length + fee.qtyText.length) * CHAR_WIDTH_PT + DESCRIPTION_QTY_GAP_PT;
+    neededPt = Math.max(neededPt, pt);
+  }
+  const neededPercent = (neededPt / CONTENT_WIDTH_PT) * 100 - spanWidthNumber('E', 'F');
+  return Math.min(Math.max(0, neededPercent), maxExtra);
 }
 
 function Spacer({ units }: { units: number }) {
@@ -78,8 +117,8 @@ function Spacer({ units }: { units: number }) {
 function AccountingAmount({ value, fontSize = 11 }: { value: string; fontSize?: number }) {
   return (
     <View style={styles.accountingCell}>
-      <Text style={{ fontSize }}>Rp</Text>
-      <Text style={{ fontSize }}>{value}</Text>
+      <Text style={[styles.currencySymbol, { fontSize }]}>Rp</Text>
+      <Text style={{ fontSize, flexShrink: 0 }}>{value}</Text>
     </View>
   );
 }
@@ -91,6 +130,12 @@ export function InvoiceDocument({
 }): React.ReactElement<DocumentProps> {
   const paddingTop = 54 + view.page.letterheadUnits * ROW_UNIT_PT;
   const messrsRowCount = Math.max(4, view.header.messrs.length);
+  const priceExtra = view.feeRows.some((fee) => fee.priceText.length > PRICE_COLUMN_I_MAX_CHARS)
+    ? PRICE_EXTRA_PERCENT
+    : 0;
+  // Keep 1% of the free J..K slack so the price never touches column L.
+  const qtyExtra = qtyExtraPercent(view, FREE_SLACK_PERCENT - priceExtra - 1);
+  const slackLeft = -(qtyExtra + priceExtra);
 
   return (
     <Document>
@@ -192,13 +237,13 @@ export function InvoiceDocument({
             <View key={`fee-${idx}`} style={styles.row}>
               <Cell from="A" to="D" />
               {fee.qtyPrefix ? (
-                <Cell from="E" to="F">
+                <Cell from="E" to="F" extra={qtyExtra}>
                   <Text style={{ fontSize: 11, textAlign: 'right', paddingRight: 6 }}>
                     {`${fee.qtyPrefix} ${fee.qtyText}`}
                   </Text>
                 </Cell>
               ) : fee.qtyText.length > QTY_COLUMN_F_MAX_CHARS ? (
-                <Cell from="E" to="F">
+                <Cell from="E" to="F" extra={qtyExtra}>
                   <View style={styles.descriptionWithQty}>
                     <Text style={{ fontSize: 11 }}>{fee.description}</Text>
                     <Text style={{ fontSize: 11 }}>{fee.qtyText}</Text>
@@ -206,7 +251,7 @@ export function InvoiceDocument({
                 </Cell>
               ) : (
                 <>
-                  <Cell from="E">
+                  <Cell from="E" extra={qtyExtra}>
                     <Text style={{ fontSize: 11 }}>{fee.description}</Text>
                   </Cell>
                   <Cell from="F">
@@ -220,10 +265,10 @@ export function InvoiceDocument({
               <Cell from="H">
                 <Text style={{ fontSize: 11 }}>{fee.unitLabel}</Text>
               </Cell>
-              <Cell from="I">
+              <Cell from="I" extra={priceExtra}>
                 <AccountingAmount value={fee.priceText} fontSize={11} />
               </Cell>
-              <Cell from="J" to="K" />
+              <Cell from="J" to="K" extra={slackLeft} />
               <Cell from="L">
                 <AccountingAmount value={fee.amountText} fontSize={11} />
               </Cell>

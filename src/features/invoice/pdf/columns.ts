@@ -31,6 +31,10 @@ export const COLUMN_WIDTH_PERCENT: Record<ColumnLetter, number> = {
 };
 
 export function spanWidthPercent(from: ColumnLetter, to: ColumnLetter = from): string {
+  return `${spanWidthNumber(from, to).toFixed(2)}%`;
+}
+
+export function spanWidthNumber(from: ColumnLetter, to: ColumnLetter = from): number {
   const startIdx = COLUMN_ORDER.indexOf(from);
   const endIdx = COLUMN_ORDER.indexOf(to);
   if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) {
@@ -43,5 +47,5 @@ export function spanWidthPercent(from: ColumnLetter, to: ColumnLetter = from): s
       total += COLUMN_WIDTH_PERCENT[col];
     }
   }
-  return `${total.toFixed(2)}%`;
+  return total;
 }
