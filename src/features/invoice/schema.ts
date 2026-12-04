@@ -33,7 +33,10 @@ export const invoiceLineSchema = z.object({
   quantity: z
     .number({ invalid_type_error: 'Qty harus berupa angka' })
     .gt(0, 'Qty harus lebih dari 0')
-    .max(999, 'Qty maksimal 999'),
+    .max(1_000_000, 'Qty maksimal 1.000.000')
+    .refine((value) => Math.abs(value * 1000 - Math.round(value * 1000)) < 1e-6, {
+      message: 'Qty maksimal 3 angka desimal',
+    }),
   unitLabel: z.string().max(6, 'Satuan maksimal 6 karakter'),
   unitPrice: z
     .number({ invalid_type_error: 'Harga harus berupa angka bulat' })

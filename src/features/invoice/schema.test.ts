@@ -76,6 +76,41 @@ describe('invoiceSchema', () => {
     });
     expect(tooMany.success).toBe(false);
   });
+
+  describe('line quantity', () => {
+    const parseWithQuantity = (quantity: number) =>
+      invoiceSchema.safeParse({
+        ...ALPHA_AGRO_SAMPLE,
+        lines: [
+          { ...ALPHA_AGRO_SAMPLE.lines[0], showQty: true, quantity, unitPrice: 100 },
+          ...ALPHA_AGRO_SAMPLE.lines.slice(1),
+        ],
+      });
+
+    it.each([3981, 3981.5, 0.25, 25.125, 1.005, 0.001, 1_000_000])('accepts %s', (quantity) => {
+      expect(parseWithQuantity(quantity).success).toBe(true);
+    });
+
+    it.each([0, -1])('rejects %s', (quantity) => {
+      expect(parseWithQuantity(quantity).success).toBe(false);
+    });
+
+    it('rejects a quantity above 1.000.000', () => {
+      const result = parseWithQuantity(1_000_001);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues.map((i) => i.message)).toContain('Qty maksimal 1.000.000');
+      }
+    });
+
+    it.each([0.1234, 3981.0001])('rejects %s for having more than 3 decimals', (quantity) => {
+      const result = parseWithQuantity(quantity);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues.map((i) => i.message)).toContain('Qty maksimal 3 angka desimal');
+      }
+    });
+  });
 });
 
 describe('createInvoiceRequestSchema', () => {
