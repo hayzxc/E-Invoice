@@ -1,8 +1,9 @@
 'use client';
 
 import { useId, useRef, useState } from 'react';
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Loader2, LockKeyhole, UserRound } from 'lucide-react';
 
 type FormState =
   { status: 'idle' } | { status: 'submitting' } | { status: 'error'; message: string };
@@ -17,8 +18,17 @@ async function readErrorMessage(res: Response): Promise<string> {
   return 'Login gagal. Silakan coba lagi.';
 }
 
+// Underline field on the blue background. placeholder=" " lets the label sit in the field while it
+// is empty and float above it (peer-placeholder-shown) once focused or filled, autofill included.
+// The long background transition keeps the browser's autofill tint from painting a white box.
 const inputClass =
-  'block min-h-12 w-full rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[16px] text-[var(--text)] transition-colors placeholder:text-[var(--muted)]/60 focus:border-[var(--accent)] focus:outline-none focus-visible:ring-3 focus-visible:ring-[var(--accent)]/20 aria-invalid:border-[var(--danger)]/60';
+  'peer block w-full rounded-none border-0 border-b-2 border-white/60 bg-transparent pt-6 pb-2.5 pl-10 text-[16px] text-white caret-white transition-colors duration-200 placeholder:text-transparent hover:border-white/80 focus:border-white focus:outline-none aria-invalid:border-[#ffb4a8] autofill:[-webkit-text-fill-color:#fff] autofill:[transition:background-color_600000s_0s,color_600000s_0s]';
+
+const floatingLabelClass =
+  'pointer-events-none absolute top-0.5 left-10 text-[12px] font-medium tracking-wide text-white/85 transition-all duration-200 peer-placeholder-shown:top-6 peer-placeholder-shown:text-[16px] peer-placeholder-shown:text-white/90 peer-focus:top-0.5 peer-focus:text-[12px] peer-focus:text-white motion-reduce:transition-none';
+
+const fieldIconClass =
+  'pointer-events-none absolute bottom-3 left-0.5 h-[22px] w-[22px] text-white';
 
 /** Credentials go to the server only; the session token comes back solely as an HttpOnly cookie. */
 export function LoginForm({ nextPath }: { nextPath: string }) {
@@ -69,35 +79,30 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
     <form
       aria-labelledby={headingId}
       onSubmit={(e) => void handleSubmit(e)}
-      className="w-full max-w-[22rem]"
+      className="flex w-full max-w-[24rem] flex-col items-center"
     >
+      <div className="flex h-32 w-32 items-center justify-center rounded-full bg-white shadow-[0_0_0_10px_rgba(255,255,255,0.18),0_18px_40px_-12px_rgba(6,26,64,0.55)] sm:h-36 sm:w-36">
+        <Image
+          src="/logo.png"
+          alt="Logo Prana Argentum Corporation"
+          width={1112}
+          height={1280}
+          priority
+          className="h-auto w-[58%]"
+        />
+      </div>
+
+      {/* pl balances the trailing letter-spacing so the title stays optically centred. */}
       <h1
         id={headingId}
-        className="text-[28px] leading-tight font-bold tracking-tight text-[var(--text)]"
+        className="mt-9 pl-[0.26em] text-center text-[20px] leading-tight font-light tracking-[0.26em] whitespace-nowrap uppercase sm:pl-[0.32em] sm:text-[30px] sm:tracking-[0.32em]"
       >
-        Masuk
+        E-Invoice Login
       </h1>
-      <p className="mt-2 text-[15px] leading-relaxed text-[var(--muted)]">
-        Gunakan akun admin yang diberikan pengelola sistem.
-      </p>
 
-      {hasError ? (
-        <div
-          id={errorId}
-          role="alert"
-          aria-live="assertive"
-          className="mt-6 flex items-start gap-2.5 border-l-3 border-[var(--danger)] bg-[var(--danger)]/8 py-2.5 pr-3 pl-3 text-[14px] font-medium text-[var(--danger)]"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{state.message}</span>
-        </div>
-      ) : null}
-
-      <div className="mt-7 space-y-5">
-        <div>
-          <label htmlFor="username" className="mb-1.5 block text-[14px] font-semibold">
-            Username
-          </label>
+      <div className="mt-11 w-full space-y-7">
+        <div className="relative">
+          <UserRound className={fieldIconClass} aria-hidden="true" />
           <input
             ref={usernameRef}
             id="username"
@@ -114,15 +119,17 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
             aria-invalid={hasError || undefined}
             aria-describedby={hasError ? errorId : undefined}
             onChange={clearErrorOnEdit}
-            className={inputClass}
+            placeholder=" "
+            className={`${inputClass} pr-2`}
           />
+          <label htmlFor="username" className={floatingLabelClass}>
+            Username
+          </label>
         </div>
 
-        <div>
-          <label htmlFor="password" className="mb-1.5 block text-[14px] font-semibold">
-            Password
-          </label>
-          <div className="relative">
+        <div className="relative">
+          <LockKeyhole className={fieldIconClass} aria-hidden="true" />
+          <div>
             <input
               id="password"
               name="password"
@@ -135,15 +142,19 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
               aria-invalid={hasError || undefined}
               aria-describedby={hasError ? errorId : undefined}
               onChange={clearErrorOnEdit}
+              placeholder=" "
               className={`${inputClass} pr-12`}
             />
+            <label htmlFor="password" className={floatingLabelClass}>
+              Password
+            </label>
             <button
               type="button"
               aria-pressed={showPassword}
               aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
               aria-describedby={toggleWarningId}
               onClick={() => setShowPassword((prev) => !prev)}
-              className="absolute top-1/2 right-1.5 inline-flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[4px] text-[var(--muted)] transition-colors hover:text-[var(--text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="absolute right-0 bottom-1 inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full text-white/80 transition-colors duration-200 hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               {showPassword ? (
                 <EyeOff className="h-[18px] w-[18px]" aria-hidden="true" />
@@ -158,10 +169,22 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
         </div>
       </div>
 
+      {hasError ? (
+        <div
+          id={errorId}
+          role="alert"
+          aria-live="assertive"
+          className="mt-8 flex w-full items-start gap-2.5 rounded-[6px] bg-white px-3.5 py-3 text-[14px] font-medium text-[#b42318] shadow-[0_8px_24px_-12px_rgba(6,26,64,0.5)]"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{state.message}</span>
+        </div>
+      ) : null}
+
       <button
         type="submit"
         disabled={submitting}
-        className="mt-7 inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-[6px] bg-[var(--accent)] px-4 text-[15px] font-semibold text-white transition-colors hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70"
+        className={`${hasError ? 'mt-5' : 'mt-10'} inline-flex min-h-[3.25rem] w-full cursor-pointer items-center justify-center gap-2 rounded-[4px] bg-[#0b2a5b] px-4 text-[15px] font-semibold tracking-[0.22em] text-white uppercase shadow-[0_14px_30px_-14px_rgba(4,18,46,0.9)] transition-colors duration-200 hover:bg-[#08214a] focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#2b5aa6] disabled:cursor-not-allowed disabled:opacity-75`}
       >
         {submitting ? (
           <>
@@ -169,16 +192,15 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
               className="h-4 w-4 animate-spin motion-reduce:animate-none"
               aria-hidden="true"
             />
-            <span>Memeriksa akun...</span>
+            <span className="tracking-normal normal-case">Memeriksa akun...</span>
           </>
         ) : (
-          <span>Masuk</span>
+          <span>Login</span>
         )}
       </button>
 
-      <p className="mt-6 text-[13px] leading-relaxed text-[var(--muted)]">
-        Lupa password? Minta pengelola sistem untuk mengaturnya ulang. Sesi berakhir otomatis
-        setelah 12 jam.
+      <p className="mt-6 text-center text-[13px] leading-relaxed text-white/90">
+        Lupa password? Hubungi admin.
       </p>
     </form>
   );
