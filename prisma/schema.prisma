@@ -48,6 +48,8 @@ model User {
   id           String    @id @default(cuid())
   username     String    @unique
   displayName  String
+  // "Inisial saya" set by the user; null means derive it from the username.
+  preparerInitials String?
   passwordHash String
   isActive     Boolean   @default(true)
   createdAt    DateTime  @default(now())
