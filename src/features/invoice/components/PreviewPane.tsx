@@ -6,10 +6,19 @@ import { ExternalLink, RefreshCw } from 'lucide-react';
 import { InvoiceDocument } from '../pdf/InvoiceDocument';
 import type { InvoiceView } from '../types';
 
+type Frames = { shown: string | null; pending: string | null };
+
 export function PreviewPane({ view }: { view: InvoiceView }) {
-  const documentElement = useMemo(() => InvoiceDocument({ view }), [view]);
+  // A new view object with identical content must not re-render the PDF.
+  const viewKey = useMemo(() => JSON.stringify(view), [view]);
+  const [stable, setStable] = useState({ key: viewKey, view });
+  if (stable.key !== viewKey) {
+    setStable({ key: viewKey, view });
+  }
+  const stableView = stable.view;
+
+  const documentElement = useMemo(() => InvoiceDocument({ view: stableView }), [stableView]);
   const [instance, updateInstance] = usePDF({ document: documentElement });
-  const [lastValidUrl, setLastValidUrl] = useState<string | null>(null);
   const isFirstRender = useRef(true);
 
   useEffect(() => {
@@ -20,13 +29,54 @@ export function PreviewPane({ view }: { view: InvoiceView }) {
     updateInstance(documentElement);
   }, [documentElement, updateInstance]);
 
+  // Double buffering: the shown PDF stays on screen while the next one loads in a hidden frame
+  // and only replaces it once loaded, so typing never flashes a blank viewer. These blob URLs are
+  // owned here, because usePDF revokes its own URL as soon as the next render finishes.
+  const [frames, setFrames] = useState<Frames>({ shown: null, pending: null });
+  const framesRef = useRef(frames);
   useEffect(() => {
-    if (instance.url) {
-      setLastValidUrl(instance.url);
-    }
-  }, [instance.url]);
+    framesRef.current = frames;
+  }, [frames]);
 
-  const activeUrl = instance.url ?? lastValidUrl;
+  useEffect(() => {
+    if (!instance.blob) {
+      return;
+    }
+    const url = URL.createObjectURL(instance.blob);
+    setFrames((prev) => {
+      if (!prev.shown) {
+        return { shown: url, pending: null };
+      }
+      if (prev.pending) {
+        URL.revokeObjectURL(prev.pending);
+      }
+      return { shown: prev.shown, pending: url };
+    });
+  }, [instance.blob]);
+
+  useEffect(
+    () => () => {
+      const { shown, pending } = framesRef.current;
+      if (shown) URL.revokeObjectURL(shown);
+      if (pending) URL.revokeObjectURL(pending);
+    },
+    [],
+  );
+
+  const promotePending = (loadedUrl: string) => {
+    setFrames((prev) => {
+      if (prev.pending !== loadedUrl) {
+        return prev;
+      }
+      if (prev.shown) {
+        URL.revokeObjectURL(prev.shown);
+      }
+      return { shown: loadedUrl, pending: null };
+    });
+  };
+
+  const latestUrl = frames.pending ?? frames.shown;
+  const updating = instance.loading || frames.pending !== null;
 
   return (
     <div className="flex h-full flex-col gap-3">
@@ -44,8 +94,8 @@ export function PreviewPane({ view }: { view: InvoiceView }) {
       ) : null}
 
       <div className="relative flex-1 overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--surface)]">
-        {instance.loading ? (
-          <div className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[12px] text-[var(--muted)]">
+        {updating && frames.shown ? (
+          <div className="absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[12px] text-[var(--muted)]">
             <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />
             <span>Memperbarui...</span>
           </div>
@@ -62,19 +112,39 @@ export function PreviewPane({ view }: { view: InvoiceView }) {
               Coba lagi
             </button>
           </div>
-        ) : activeUrl ? (
+        ) : frames.shown ? (
           <>
-            <iframe
-              title="Preview PDF Invoice"
-              src={activeUrl}
-              className="hidden h-full min-h-[640px] w-full lg:block"
-            />
+            <div className="relative hidden h-full min-h-[640px] w-full lg:block">
+              {/* Keyed by URL: the loaded frame keeps its DOM node when promoted, so it never
+                  reloads; only its styling changes from hidden to shown. */}
+              {[frames.shown, frames.pending].map((url) => {
+                if (!url) {
+                  return null;
+                }
+                const isShown = url === frames.shown;
+                return (
+                  <iframe
+                    key={url}
+                    title={isShown ? 'Preview PDF Invoice' : 'Preview PDF Invoice (memuat)'}
+                    aria-hidden={isShown ? undefined : true}
+                    tabIndex={isShown ? undefined : -1}
+                    src={url}
+                    onLoad={isShown ? undefined : () => promotePending(url)}
+                    className={
+                      isShown
+                        ? 'absolute inset-0 z-0 h-full w-full'
+                        : 'pointer-events-none absolute inset-0 z-10 h-full w-full opacity-0'
+                    }
+                  />
+                );
+              })}
+            </div>
             <div className="flex min-h-[240px] flex-col items-center justify-center gap-3 p-6 text-center lg:hidden">
               <p className="text-[13px] text-[var(--muted)]">
                 Buka preview PDF di tab baru untuk tampilan penuh di perangkat mobile.
               </p>
               <a
-                href={activeUrl}
+                href={latestUrl ?? undefined}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex min-h-10 items-center gap-2 rounded-[6px] bg-[var(--accent)] px-4 text-[13px] font-medium text-white hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
