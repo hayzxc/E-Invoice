@@ -17,6 +17,7 @@ import {
   removeFeeTemplate,
   upsertFeeTemplate,
 } from '../logic/feeTemplates';
+import { hasFormContent, withAccountInitials } from '../logic/accountInitials';
 import { formatRupiah } from '../logic/formatRupiah';
 import {
   removeMessrsMemoryEntry,
@@ -93,20 +94,6 @@ function consignmentSignature(consignment: ConsignmentSyncInput): string {
     consignment.containerSize,
     consignment.extraContainers ?? [],
   ]);
-}
-
-function hasFormContent(draft: InvoiceDraft): boolean {
-  return (
-    draft.referenceNumber.trim() !== '' ||
-    draft.messrs.some((m) => m.trim() !== '') ||
-    draft.commodity.trim() !== '' ||
-    draft.containerSealNumber.trim() !== '' ||
-    draft.shipper.trim() !== '' ||
-    draft.consignee.trim() !== '' ||
-    draft.vessel.trim() !== '' ||
-    draft.destination.trim() !== '' ||
-    draft.certificateNumbers.length > 0
-  );
 }
 
 export function InvoiceEditor({
@@ -260,7 +247,7 @@ export function InvoiceEditor({
     if (loadedDraft.corrupted) {
       setToastMessage('Draft tersimpan rusak dan telah dikembalikan ke bawaan.');
     }
-    loadDraftIntoForm(loadedDraft.draft);
+    loadDraftIntoForm(withAccountInitials(loadedDraft.draft, preparerInitials));
     initializedRef.current = true;
 
     const editId = new URLSearchParams(window.location.search).get('editId');
