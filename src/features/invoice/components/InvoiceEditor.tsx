@@ -260,7 +260,13 @@ export function InvoiceEditor({
         return;
       }
       if (loaded.status === 'failed') {
-        setToastMessage('Gagal memuat invoice untuk direvisi.');
+        // E.g. the invoice was deleted in Pencatatan. Without starting a real create session the
+        // number preview never runs, so the number would stay frozen across PPN switches.
+        window.history.replaceState(null, '', window.location.pathname);
+        setNumberPreviewRequest((request) => request + 1);
+        setToastMessage(
+          'Gagal memuat invoice untuk direvisi (mungkin sudah dihapus). Form dibuka sebagai invoice baru.',
+        );
         return;
       }
       loadDraftIntoForm(loaded.draft);
