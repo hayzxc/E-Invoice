@@ -5,7 +5,9 @@ import {
   LCL_BINAKARYA_SAMPLE,
   PALLETS_INDOKOM_SAMPLE,
 } from './samples';
+import { createDefaultSettings } from './defaults';
 import {
+  appSettingsSchema,
   createInvoiceRequestSchema,
   invoiceSchema,
   listInvoicesQuerySchema,
@@ -31,6 +33,20 @@ describe('invoiceSchema', () => {
   it('accepts LCL Binakarya sample with decimal quantity', () => {
     const result = invoiceSchema.safeParse(LCL_BINAKARYA_SAMPLE);
     expect(result.success).toBe(true);
+  });
+
+  it('accepts an empty containerSize for shippers whose containers are recapped separately', () => {
+    const result = invoiceSchema.safeParse({
+      ...ALPHA_AGRO_SAMPLE,
+      containerSize: '',
+      extraContainers: [],
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('still limits a filled containerSize to 6 characters', () => {
+    const result = invoiceSchema.safeParse({ ...ALPHA_AGRO_SAMPLE, containerSize: '40HCXXX' });
+    expect(result.success).toBe(false);
   });
 
   it('rejects empty invoiceNumber and invalid dates', () => {
@@ -59,6 +75,41 @@ describe('invoiceSchema', () => {
       messrs: ['1', '2', '3', '4', '5', '6'],
     });
     expect(tooMany.success).toBe(false);
+  });
+
+  describe('line quantity', () => {
+    const parseWithQuantity = (quantity: number) =>
+      invoiceSchema.safeParse({
+        ...ALPHA_AGRO_SAMPLE,
+        lines: [
+          { ...ALPHA_AGRO_SAMPLE.lines[0], showQty: true, quantity, unitPrice: 100 },
+          ...ALPHA_AGRO_SAMPLE.lines.slice(1),
+        ],
+      });
+
+    it.each([3981, 3981.5, 0.25, 25.125, 1.005, 0.001, 1_000_000])('accepts %s', (quantity) => {
+      expect(parseWithQuantity(quantity).success).toBe(true);
+    });
+
+    it.each([0, -1])('rejects %s', (quantity) => {
+      expect(parseWithQuantity(quantity).success).toBe(false);
+    });
+
+    it('rejects a quantity above 1.000.000', () => {
+      const result = parseWithQuantity(1_000_001);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues.map((i) => i.message)).toContain('Qty maksimal 1.000.000');
+      }
+    });
+
+    it.each([0.1234, 3981.0001])('rejects %s for having more than 3 decimals', (quantity) => {
+      const result = parseWithQuantity(quantity);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues.map((i) => i.message)).toContain('Qty maksimal 3 angka desimal');
+      }
+    });
   });
 });
 
@@ -142,5 +193,16 @@ describe('listInvoicesQuerySchema', () => {
     expect(listInvoicesQuerySchema.safeParse({ month: '2026-13' }).success).toBe(false);
     expect(listInvoicesQuerySchema.safeParse({ ppn: 'maybe' }).success).toBe(false);
     expect(listInvoicesQuerySchema.safeParse({ q: 'x'.repeat(81) }).success).toBe(false);
+  });
+});
+
+describe('appSettingsSchema', () => {
+  it('allows letterheadUnits from 0 up to 20 for tall physical letterheads', () => {
+    const base = createDefaultSettings();
+    expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: 0 }).success).toBe(true);
+    expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: 12 }).success).toBe(true);
+    expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: 20 }).success).toBe(true);
+    expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: -1 }).success).toBe(false);
+    expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: 21 }).success).toBe(false);
   });
 });

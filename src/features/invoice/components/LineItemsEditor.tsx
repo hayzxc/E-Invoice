@@ -17,6 +17,7 @@ import type { FieldErrors } from 'react-hook-form';
 import { formatPphRateLabel } from '../logic/codes';
 import { formatAccountingNumber } from '../logic/formatRupiah';
 import { lineAmount } from '../logic/money';
+import { formatQuantityInput, parseQuantityInput, sanitizeQuantityText } from '../logic/quantity';
 import {
   MAX_INVOICE_LINES,
   buildLineFromPreset,
@@ -24,6 +25,7 @@ import {
   isLineMatchingPreset,
   isPresetActiveInLines,
   togglePresetLine,
+  type ConsignmentSyncInput,
 } from '../logic/presetLines';
 import type {
   ChargePreset,
@@ -90,13 +92,61 @@ function PriceInput({
   );
 }
 
+function QuantityInput({
+  value,
+  onChange,
+  onClear,
+  ariaLabel,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+  onClear: () => void;
+  ariaLabel: string;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [rawText, setRawText] = useState(formatQuantityInput(value));
+
+  const displayValue = focused ? rawText : formatQuantityInput(value);
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={ariaLabel}
+      value={displayValue}
+      onFocus={() => {
+        setFocused(true);
+        setRawText(formatQuantityInput(value));
+      }}
+      onChange={(e) => {
+        const text = sanitizeQuantityText(e.target.value);
+        setRawText(text);
+        const parsed = parseQuantityInput(text);
+        if (parsed !== null) {
+          onChange(parsed);
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = parseQuantityInput(rawText);
+        if (parsed === null) {
+          onClear();
+        } else {
+          onChange(parsed);
+        }
+      }}
+      className="min-h-8 w-24 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 text-center text-[13px] tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+    />
+  );
+}
+
 export function LineItemsEditor({
   templateType = 'fumigation',
   ourFeeTitle = '',
   onChangeOurFeeTitle,
   lines,
   presets,
-  containerSize,
+  consignment,
   ppnEnabled,
   ppnRateBps,
   pphEnabled = false,
@@ -117,7 +167,7 @@ export function LineItemsEditor({
   onChangeOurFeeTitle?: (next: string) => void;
   lines: InvoiceLine[];
   presets: ChargePreset[];
-  containerSize: string;
+  consignment: ConsignmentSyncInput;
   ppnEnabled: boolean;
   ppnRateBps: number;
   pphEnabled?: boolean;
@@ -140,14 +190,14 @@ export function LineItemsEditor({
   const [templateNameInput, setTemplateNameInput] = useState('');
 
   const handleTogglePreset = (preset: ChargePreset) => {
-    onChangeLines(togglePresetLine(lines, preset, containerSize));
+    onChangeLines(togglePresetLine(lines, preset, consignment));
   };
 
   const addEmptyLine = () => {
     if (atMaxLines) {
       return;
     }
-    onChangeLines([...lines, buildLineFromPreset(undefined, containerSize)]);
+    onChangeLines([...lines, buildLineFromPreset(undefined, consignment.containerSize)]);
   };
 
   const updateLine = (index: number, patch: Partial<InvoiceLine>) => {
@@ -334,33 +384,29 @@ export function LineItemsEditor({
                     </label>
 
                     {line.showQty ? (
-                      <div className="flex items-center gap-1.5">
-                        {isPallets ? (
-                          <span className="text-[12px] font-medium text-[var(--muted)]">@</span>
-                        ) : null}
-                        <input
-                          type="number"
-                          step="any"
-                          min={0.01}
-                          max={999}
-                          aria-label={`Qty baris ${index + 1}`}
-                          value={line.quantity}
-                          onChange={(e) => {
-                            const nextQty = Number.parseFloat(e.target.value);
-                            updateLine(index, {
-                              quantity: Number.isNaN(nextQty) ? 1 : nextQty,
-                            });
-                          }}
-                          className="min-h-8 w-20 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 text-center text-[13px] tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                        />
-                        <span className="text-[12px] text-[var(--muted)]">X</span>
-                        <input
-                          type="text"
-                          aria-label={`Ukuran baris ${index + 1}`}
-                          value={line.unitLabel}
-                          placeholder="20'"
-                          onChange={(e) => updateLine(index, { unitLabel: e.target.value })}
-                          className="min-h-8 w-16 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 text-[13px] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          {isPallets ? (
+                            <span className="text-[12px] font-medium text-[var(--muted)]">@</span>
+                          ) : null}
+                          <QuantityInput
+                            value={line.quantity}
+                            ariaLabel={`Qty baris ${index + 1}`}
+                            onChange={(quantity) => updateLine(index, { quantity })}
+                            onClear={() => updateLine(index, { showQty: false })}
+                          />
+                          <span className="text-[12px] text-[var(--muted)]">X</span>
+                          <input
+                            type="text"
+                            aria-label={`Ukuran baris ${index + 1}`}
+                            value={line.unitLabel}
+                            placeholder="Opsional"
+                            onChange={(e) => updateLine(index, { unitLabel: e.target.value })}
+                            className="min-h-8 w-16 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 text-[13px] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                          />
+                        </div>
+                        <FieldError
+                          message={rowErrors?.quantity?.message ?? rowErrors?.unitLabel?.message}
                         />
                       </div>
                     ) : null}
@@ -385,7 +431,7 @@ export function LineItemsEditor({
                           const matchedPreset = findMatchingPreset(presets, line.description);
                           const isSaved =
                             matchedPreset !== undefined &&
-                            isLineMatchingPreset(line, matchedPreset, containerSize);
+                            isLineMatchingPreset(line, matchedPreset, consignment.containerSize);
 
                           return (
                             <button

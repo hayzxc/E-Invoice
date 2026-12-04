@@ -11,9 +11,11 @@ import type { InvoiceDraft } from '../types';
 
 export function TotalsPanel({
   draft,
+  footer,
 }: {
   draft: Pick<InvoiceDraft, 'lines' | 'ppnEnabled' | 'ppnRateBps'> &
     Partial<Pick<InvoiceDraft, 'pphEnabled' | 'pphRateBps'>>;
+  footer?: React.ReactNode;
 }) {
   const totals = computeTotals(draft);
   const ppnLabel = formatPpnRateLabel(draft.ppnRateBps);
@@ -47,7 +49,7 @@ export function TotalsPanel({
     ) : null;
 
   return (
-    <div className="rounded-[6px] border border-[var(--border)] bg-[var(--surface)] p-4">
+    <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-4 shadow-[0_-4px_18px_-6px_rgba(15,23,42,0.1)]">
       <div className="space-y-1.5 text-[13px]">
         {draft.ppnEnabled ? (
           <>
@@ -97,6 +99,8 @@ export function TotalsPanel({
           Total invoice {formatRupiah(announcedTotal)}
         </span>
       </div>
+
+      {footer ? <div className="mt-3 border-t border-[var(--border)] pt-3">{footer}</div> : null}
     </div>
   );
 }

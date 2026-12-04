@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ALPHA_AGRO_SAMPLE } from '../samples';
-import { fetchNextInvoiceNumber, loadInvoiceForRevision, saveInvoice } from './invoiceApi';
+import {
+  deleteFieldMemoryEntry,
+  fetchFieldMemories,
+  fetchNextInvoiceNumber,
+  loadInvoiceForRevision,
+  saveInvoice,
+} from './invoiceApi';
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status });
@@ -121,39 +127,109 @@ describe('saveInvoice in revision mode', () => {
     });
   });
 
-  it('reports a taken invoice number as a fixable failure, not a conflict', async () => {
-    const fetchFn = fakeFetch(
-      jsonResponse({ code: 'INVOICE_NUMBER_TAKEN', error: 'Nomor sudah dipakai.' }, 409),
-    );
+  it('reports a revision of a deleted invoice as a failure, not a conflict', async () => {
+    const fetchFn = fakeFetch(jsonResponse({ error: 'Invoice tidak ditemukan.' }, 404));
 
     expect(await saveInvoice(session, ALPHA_AGRO_SAMPLE, fetchFn)).toEqual({
       status: 'failed',
-      message: 'Nomor sudah dipakai.',
+      message: 'Invoice tidak ditemukan.',
     });
   });
 });
 
 describe('fetchNextInvoiceNumber', () => {
-  it('returns the suggested number', async () => {
-    const fetchFn = fakeFetch(jsonResponse({ suggestedInvoiceNumber: '0042' }));
+  it('returns the suggested number of the requested tax sequence', async () => {
+    const fetchFn = fakeFetch(
+      jsonResponse({ suggestedInvoiceNumber: '26120042', ppnEnabled: true }),
+    );
+    const controller = new AbortController();
 
-    expect(await fetchNextInvoiceNumber(fetchFn)).toEqual({
+    expect(await fetchNextInvoiceNumber(true, { fetchFn, signal: controller.signal })).toEqual({
       status: 'ok',
-      invoiceNumber: '0042',
+      invoiceNumber: '26120042',
     });
+    const [url, init] = fetchFn.mock.calls[0] ?? [];
+    expect(url).toBe('/api/invoices/next-number?ppn=true');
+    expect(init?.signal).toBe(controller.signal);
+  });
+
+  it('asks for the Non-PPN sequence when PPN is off', async () => {
+    const fetchFn = fakeFetch(jsonResponse({ suggestedInvoiceNumber: '26125001' }));
+
+    await fetchNextInvoiceNumber(false, { fetchFn });
+
+    expect(fetchFn.mock.calls[0]?.[0]).toBe('/api/invoices/next-number?ppn=false');
   });
 
   it('reports failure when the preview is unavailable', async () => {
-    expect(await fetchNextInvoiceNumber(fakeFetch(jsonResponse({ error: 'x' }, 503)))).toEqual({
-      status: 'failed',
-    });
-    expect(await fetchNextInvoiceNumber(fakeFetch(new TypeError('offline')))).toEqual({
-      status: 'failed',
-    });
+    expect(
+      await fetchNextInvoiceNumber(false, {
+        fetchFn: fakeFetch(jsonResponse({ error: 'x' }, 503)),
+      }),
+    ).toEqual({ status: 'failed' });
+    expect(
+      await fetchNextInvoiceNumber(false, { fetchFn: fakeFetch(new TypeError('offline')) }),
+    ).toEqual({ status: 'failed' });
   });
 
   it('reports an expired login session', async () => {
-    expect(await fetchNextInvoiceNumber(fakeFetch(jsonResponse({}, 401)))).toEqual({
+    expect(
+      await fetchNextInvoiceNumber(false, { fetchFn: fakeFetch(jsonResponse({}, 401)) }),
+    ).toEqual({ status: 'unauthenticated' });
+  });
+});
+
+describe('fetchFieldMemories', () => {
+  it('returns the remembered values for the field and query', async () => {
+    const items = [{ id: 'm1', value: 'PT. CAFAM\nBLESSING' }];
+    const fetchFn = fakeFetch(jsonResponse({ items }));
+
+    expect(await fetchFieldMemories('SHIPPER', 'cafam & co', { fetchFn })).toEqual({
+      status: 'ok',
+      items,
+    });
+    expect(fetchFn.mock.calls[0]?.[0]).toBe('/api/field-memories?type=SHIPPER&q=cafam+%26+co');
+  });
+
+  it('reports failure for an unavailable or malformed response', async () => {
+    expect(
+      await fetchFieldMemories('CONSIGNEE', '', { fetchFn: fakeFetch(jsonResponse({}, 503)) }),
+    ).toEqual({ status: 'failed' });
+    expect(
+      await fetchFieldMemories('CONSIGNEE', '', {
+        fetchFn: fakeFetch(jsonResponse({ items: [{ id: 1 }] })),
+      }),
+    ).toEqual({ status: 'failed' });
+  });
+
+  it('reports an expired login session', async () => {
+    expect(
+      await fetchFieldMemories('DESTINATION', '', { fetchFn: fakeFetch(jsonResponse({}, 401)) }),
+    ).toEqual({ status: 'unauthenticated' });
+  });
+});
+
+describe('deleteFieldMemoryEntry', () => {
+  it('sends a DELETE for the entry', async () => {
+    const fetchFn = fakeFetch(jsonResponse({ ok: true }));
+
+    expect(await deleteFieldMemoryEntry('m 1', fetchFn)).toEqual({ status: 'deleted' });
+    const [url, init] = fetchFn.mock.calls[0] ?? [];
+    expect(url).toBe('/api/field-memories/m%201');
+    expect(init?.method).toBe('DELETE');
+  });
+
+  it('treats an entry another admin already removed as deleted', async () => {
+    expect(await deleteFieldMemoryEntry('m1', fakeFetch(jsonResponse({}, 404)))).toEqual({
+      status: 'deleted',
+    });
+  });
+
+  it('reports failures and an expired login session', async () => {
+    expect(await deleteFieldMemoryEntry('m1', fakeFetch(new TypeError('offline')))).toEqual({
+      status: 'failed',
+    });
+    expect(await deleteFieldMemoryEntry('m1', fakeFetch(jsonResponse({}, 401)))).toEqual({
       status: 'unauthenticated',
     });
   });
@@ -184,8 +260,17 @@ describe('loadInvoiceForRevision', () => {
     expect(loaded.draft.referenceNumber).toBe(ALPHA_AGRO_SAMPLE.referenceNumber);
   });
 
-  it('reports failure when the invoice cannot be loaded', async () => {
+  it('reports a missing (deleted) invoice separately from other failures', async () => {
     expect(await loadInvoiceForRevision('x', fakeFetch(jsonResponse({}, 404)))).toEqual({
+      status: 'not_found',
+    });
+  });
+
+  it('reports a server or network error as a retryable failure, not as deleted', async () => {
+    expect(await loadInvoiceForRevision('x', fakeFetch(jsonResponse({}, 503)))).toEqual({
+      status: 'failed',
+    });
+    expect(await loadInvoiceForRevision('x', fakeFetch(new TypeError('offline')))).toEqual({
       status: 'failed',
     });
   });

@@ -11,7 +11,7 @@ const ibmPlexSans = IBM_Plex_Sans({
 
 export const metadata: Metadata = {
   title: 'E-Invoice — Prana Argentum Corporation',
-  description: 'Pembuat draft invoice PDF untuk Prana Argentum Corporation, Surabaya.',
+  description: 'Sistem E-Invoice PT Prana Argentum Corporation.',
 };
 
 export default function RootLayout({

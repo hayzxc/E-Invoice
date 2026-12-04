@@ -1,7 +1,17 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Download, Plus, RotateCcw, Save, Trash2, Upload } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Download,
+  Minus,
+  Plus,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { AppHeader } from './AppHeader';
 import { FieldLabel, SectionCard, inputClassName } from './sections/FormField';
 import { DEFAULT_PPH_RATE_BPS } from '../constants';
@@ -477,33 +487,89 @@ export function SettingsView({ userDisplayName }: { userDisplayName: string }) {
               </div>
             </div>
 
-            <div className="pt-1">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.letterheadUnits > 0}
-                onClick={() =>
-                  setSettings((prev) => ({
-                    ...prev,
-                    letterheadUnits: prev.letterheadUnits > 0 ? 0 : 4,
-                  }))
-                }
-                className="inline-flex min-h-9 items-center gap-3 text-[13px] font-medium text-[var(--text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
-              >
-                <span
-                  aria-hidden="true"
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
-                    settings.letterheadUnits > 0 ? 'bg-[var(--accent)]' : 'bg-[var(--border)]'
-                  }`}
+            <div className="space-y-2.5 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.letterheadUnits > 0}
+                  onClick={() =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      letterheadUnits: prev.letterheadUnits > 0 ? 0 : 4,
+                    }))
+                  }
+                  className="inline-flex min-h-9 cursor-pointer items-center gap-3 rounded text-[13px] font-medium text-[var(--text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <span
-                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform duration-150 ${
-                      settings.letterheadUnits > 0 ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                    aria-hidden="true"
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
+                      settings.letterheadUnits > 0 ? 'bg-[var(--accent)]' : 'bg-[var(--border)]'
                     }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform duration-150 ${
+                        settings.letterheadUnits > 0 ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                      }`}
+                    />
+                  </span>
+                  <span>Sisakan ruang kop surat di atas</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Kurangi ruang kop surat"
+                    disabled={settings.letterheadUnits <= 0}
+                    onClick={() =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        letterheadUnits: Math.max(0, prev.letterheadUnits - 1),
+                      }))
+                    }
+                    className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Minus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <input
+                    id="letterheadUnits"
+                    type="number"
+                    min={0}
+                    max={20}
+                    aria-label="Jumlah unit baris ruang kop surat"
+                    value={settings.letterheadUnits}
+                    onChange={(e) => {
+                      const raw = Number.parseInt(e.target.value, 10);
+                      const clamped = Number.isNaN(raw) ? 0 : Math.min(20, Math.max(0, raw));
+                      setSettings((prev) => ({ ...prev, letterheadUnits: clamped }));
+                    }}
+                    className="h-9 w-16 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 text-center text-[13px] font-semibold text-[var(--text)] tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   />
-                </span>
-                <span>Sisakan ruang kop surat (4 unit baris di atas)</span>
-              </button>
+                  <button
+                    type="button"
+                    aria-label="Tambah ruang kop surat"
+                    disabled={settings.letterheadUnits >= 20}
+                    onClick={() =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        letterheadUnits: Math.min(20, prev.letterheadUnits + 1),
+                      }))
+                    }
+                    className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <span className="text-[12px] text-[var(--muted)]">unit</span>
+                </div>
+              </div>
+
+              <p className="text-[12px] text-[var(--muted)] tabular-nums">
+                Jarak dari tepi atas kertas ke baris <strong>Messrs / NO.</strong>: sekitar{' '}
+                <strong className="text-[var(--text)]">
+                  {(((54 + settings.letterheadUnits * 15) * 2.54) / 72).toFixed(1)} cm
+                </strong>{' '}
+                (0–20 unit, 1 unit ≈ 0,53 cm). Naikkan jika masih menumpuk dengan kop surat kertas.
+              </p>
             </div>
           </SectionCard>
 

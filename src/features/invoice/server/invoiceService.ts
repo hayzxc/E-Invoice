@@ -1,9 +1,16 @@
 import { Prisma, type Invoice, type PrismaClient } from '@/generated/prisma/client';
-import { allocateInvoiceNumber, type SequenceState } from '../logic/numerator';
+import {
+  DEFAULT_SEQUENCE_SEEDS,
+  allocateInvoiceNumber,
+  sequenceIdForTax,
+  type InvoiceSequenceKind,
+  type SequenceState,
+} from '../logic/numerator';
 import {
   bigIntToSafeNumber,
   buildPencatatanRow,
   extractCustomerShortName,
+  resolveRevisedLedgerColumns,
   suggestKetFromLines,
   type PencatatanPage,
   type PencatatanRow,
@@ -16,8 +23,8 @@ import type {
   ReviseInvoiceRequest,
 } from '../schema';
 import type { InvoiceDraft } from '../types';
+import { recordFieldMemoriesFromDraft } from './fieldMemoryService';
 
-const SEQUENCE_ID = 'default';
 const MAX_CREATE_ATTEMPTS = 3;
 
 type NotFound = { ok: false; code: 'NOT_FOUND' };
@@ -32,7 +39,7 @@ export type CreatedInvoice = {
 export type ReviseInvoiceResult =
   | { ok: true; row: PencatatanRow; version: number }
   | NotFound
-  | { ok: false; code: 'VERSION_CONFLICT' | 'INVOICE_NUMBER_TAKEN' };
+  | { ok: false; code: 'VERSION_CONFLICT' };
 
 export type InvoiceForRevision = {
   id: string;
@@ -84,19 +91,27 @@ function draftColumns(draft: InvoiceDraft) {
   };
 }
 
-async function ensureSequenceRow(db: Pick<Prisma.TransactionClient, '$executeRaw'>) {
+async function ensureSequenceRow(
+  db: Pick<Prisma.TransactionClient, '$executeRaw'>,
+  sequenceId: InvoiceSequenceKind,
+) {
+  const seed = DEFAULT_SEQUENCE_SEEDS[sequenceId];
   await db.$executeRaw`
-    INSERT INTO "InvoiceSequence" ("id", "updatedAt") VALUES (${SEQUENCE_ID}, NOW())
+    INSERT INTO "InvoiceSequence" ("id", "nextSeq", "prefix", "padLength", "updatedAt")
+    VALUES (${sequenceId}, ${seed.nextSeq}, ${seed.prefix}, ${seed.padLength}, NOW())
     ON CONFLICT ("id") DO NOTHING`;
 }
 
-// FOR UPDATE holds the row lock until the transaction ends, so concurrent creates are
-// serialized: the second one only reads the sequence after the first has committed.
-async function lockSequence(tx: Prisma.TransactionClient): Promise<SequenceState> {
-  await ensureSequenceRow(tx);
+// FOR UPDATE holds the row lock until the transaction ends, so concurrent creates of the same
+// tax mode are serialized: the second one only reads the sequence after the first committed.
+async function lockSequence(
+  tx: Prisma.TransactionClient,
+  sequenceId: InvoiceSequenceKind,
+): Promise<SequenceState> {
+  await ensureSequenceRow(tx, sequenceId);
   const [sequence] = await tx.$queryRaw<SequenceState[]>`
     SELECT "nextSeq", "prefix", "padLength" FROM "InvoiceSequence"
-    WHERE "id" = ${SEQUENCE_ID} FOR UPDATE`;
+    WHERE "id" = ${sequenceId} FOR UPDATE`;
   if (!sequence) {
     throw new Error('Invoice sequence row is missing');
   }
@@ -108,26 +123,52 @@ async function isInvoiceNumberTaken(db: Prisma.TransactionClient, invoiceNumber:
   return existing !== null;
 }
 
-export async function previewNextInvoiceNumber(db: PrismaClient): Promise<string> {
-  await ensureSequenceRow(db);
-  const sequence = await db.invoiceSequence.findUniqueOrThrow({ where: { id: SEQUENCE_ID } });
+/** Suggests the next free number of the PPN or Non-PPN sequence without consuming it. */
+// Runs after the invoice committed and never fails the save: the directory is only autocomplete.
+async function rememberFieldValues(db: PrismaClient, draft: InvoiceDraft): Promise<void> {
+  try {
+    await recordFieldMemoriesFromDraft(db, draft);
+  } catch (error) {
+    console.error('Recording field memories failed:', error);
+  }
+}
+
+export async function previewNextInvoiceNumber(
+  db: PrismaClient,
+  ppnEnabled: boolean,
+): Promise<string> {
+  const sequenceId = sequenceIdForTax(ppnEnabled);
+  await ensureSequenceRow(db, sequenceId);
+  const sequence = await db.invoiceSequence.findUniqueOrThrow({ where: { id: sequenceId } });
   const allocated = await allocateInvoiceNumber(sequence, (n) => isInvoiceNumberTaken(db, n));
   return allocated.invoiceNumber;
 }
 
 /**
- * Creates a new invoice with a server-assigned number. Never updates an existing invoice:
- * when another admin took the previewed number first, the next free number is used.
+ * Creates a new invoice with a server-assigned number from the sequence of its tax mode. Never
+ * updates an existing invoice: when another admin took the previewed number first, the next
+ * free number is used.
  */
 export async function createInvoiceFirstWins(
   db: PrismaClient,
   input: CreateInvoiceRequest,
   actorUsername: string,
 ): Promise<CreatedInvoice> {
+  const created = await allocateAndCreate(db, input, actorUsername);
+  await rememberFieldValues(db, input.draft);
+  return created;
+}
+
+async function allocateAndCreate(
+  db: PrismaClient,
+  input: CreateInvoiceRequest,
+  actorUsername: string,
+): Promise<CreatedInvoice> {
+  const sequenceId = sequenceIdForTax(input.draft.ppnEnabled);
   for (let attempt = 1; ; attempt++) {
     try {
       return await db.$transaction(async (tx) => {
-        const sequence = await lockSequence(tx);
+        const sequence = await lockSequence(tx, sequenceId);
         const allocated = await allocateInvoiceNumber(
           sequence,
           (n) => isInvoiceNumberTaken(tx, n),
@@ -146,7 +187,7 @@ export async function createInvoiceFirstWins(
           },
         });
         await tx.invoiceSequence.update({
-          where: { id: SEQUENCE_ID },
+          where: { id: sequenceId },
           data: { nextSeq: allocated.nextSeq },
         });
 
@@ -158,8 +199,8 @@ export async function createInvoiceFirstWins(
         };
       });
     } catch (error) {
-      // A revision may rename an invoice onto the chosen number without taking the
-      // sequence lock; a fresh transaction then sees that number as taken and skips it.
+      // The sequence lock already serializes allocation; a unique violation can still come from a
+      // number written outside the app (e.g. an import). A fresh transaction skips it as taken.
       if (attempt < MAX_CREATE_ATTEMPTS && isPrismaError(error, 'P2002')) {
         continue;
       }
@@ -168,32 +209,47 @@ export async function createInvoiceFirstWins(
   }
 }
 
-/** Applies a full-draft revision only if nobody else revised the invoice since `expectedVersion`. */
+/**
+ * Applies a full-draft revision only if nobody else revised the invoice since `expectedVersion`.
+ * The invoice keeps its stored number, also when the revision switches PPN / Non-PPN.
+ */
 export async function reviseInvoice(
   db: PrismaClient,
   id: string,
   input: ReviseInvoiceRequest,
   actorUsername: string,
 ): Promise<ReviseInvoiceResult> {
-  const { draft } = input;
+  const stored = await db.invoice.findUnique({ where: { id } });
+  if (!stored) {
+    return { ok: false, code: 'NOT_FOUND' };
+  }
+  if (stored.version !== input.expectedVersion) {
+    return { ok: false, code: 'VERSION_CONFLICT' };
+  }
+
+  const columns = resolveRevisedLedgerColumns(
+    { ...stored, payload: readPayload(stored) },
+    input.draft,
+    { ket: input.ket },
+  );
+  const draft: InvoiceDraft = { ...input.draft, invoiceNumber: columns.invoiceNumber };
   try {
+    // The version in the filter still guards against a revision committed after the read above.
     const updated = await db.invoice.update({
       where: { id, version: input.expectedVersion },
       data: {
         ...draftColumns(draft),
-        customerName: extractCustomerShortName(draft.messrs) || undefined,
-        ket: input.ket ?? (suggestKetFromLines(draft.lines, draft.containerSize) || undefined),
+        customerName: columns.customerName,
+        ket: columns.ket,
         tbk: input.tbk,
         isRevised: true,
         version: { increment: 1 },
         updatedByUsername: actorUsername,
       },
     });
+    await rememberFieldValues(db, draft);
     return { ok: true, row: toRow(updated), version: updated.version };
   } catch (error) {
-    if (isPrismaError(error, 'P2002')) {
-      return { ok: false, code: 'INVOICE_NUMBER_TAKEN' };
-    }
     if (isPrismaError(error, 'P2025')) {
       const exists = await db.invoice.findUnique({ where: { id }, select: { id: true } });
       return { ok: false, code: exists ? 'VERSION_CONFLICT' : 'NOT_FOUND' };

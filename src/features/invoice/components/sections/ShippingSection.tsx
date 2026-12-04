@@ -6,6 +6,7 @@ import type { FieldErrors, UseFormRegister, UseFormSetValue } from 'react-hook-f
 import { buildConsignmentText } from '../../logic/codes';
 import { formatShortDate } from '../../logic/dates';
 import type { ContainerEntry, InvoiceDraft, InvoiceTemplateType } from '../../types';
+import { MemoryCombobox } from '../MemoryCombobox';
 import {
   FieldError,
   FieldLabel,
@@ -15,6 +16,7 @@ import {
 } from './FormField';
 
 const PRESET_SIZES = ['20', '40', '45', 'LCL'] as const;
+const selectOptions = { shouldDirty: true, shouldValidate: true } as const;
 
 export function ShippingSection({
   templateType = 'fumigation',
@@ -26,6 +28,7 @@ export function ShippingSection({
   extraContainers = [],
   consignmentOverride,
   deliveryDate = '',
+  onSessionExpired,
 }: {
   templateType?: InvoiceTemplateType;
   register: UseFormRegister<InvoiceDraft>;
@@ -36,10 +39,19 @@ export function ShippingSection({
   extraContainers?: ContainerEntry[];
   consignmentOverride: string;
   deliveryDate?: string;
+  onSessionExpired: () => void;
 }) {
   const isPallets = templateType === 'pallets';
   const isPresetSize = PRESET_SIZES.includes(containerSize as (typeof PRESET_SIZES)[number]);
-  const [customSizeMode, setCustomSizeMode] = useState(!isPresetSize);
+  const hasSize = containerSize.trim() !== '';
+  // Only remembers that "Lainnya" was picked; the rest follows the value. The editor remounts this
+  // section for every draft it loads, so this choice never outlives a form reset. An empty value
+  // outside "Lainnya" means "Tidak diisi".
+  const [customPicked, setCustomPicked] = useState(hasSize && !isPresetSize);
+  const customSizeMode = customPicked || (hasSize && !isPresetSize);
+  const noSizeMode = !customSizeMode && !hasSize;
+  const isLcl = containerSize.trim().toUpperCase() === 'LCL';
+  const showContainerCount = !noSizeMode && !isLcl;
   const [overrideOpen, setOverrideOpen] = useState(consignmentOverride.trim().length > 0);
 
   const printedConsignment = buildConsignmentText(
@@ -93,17 +105,17 @@ export function ShippingSection({
           <FieldError message={errors.commodity?.message} />
         </div>
 
-        <div>
-          <FieldLabel htmlFor="shipper">Shipper</FieldLabel>
-          <textarea
-            id="shipper"
-            rows={2}
-            placeholder={'PT INDOKOM CITRA PERSADA\nJL. INDUSTRI KM.2,5 SIDOKEPUNG - SIDOARJO'}
-            className={textareaClassName}
-            {...register('shipper')}
-          />
-          <FieldError message={errors.shipper?.message} />
-        </div>
+        <MemoryCombobox
+          id="shipper"
+          label="Shipper"
+          fieldType="SHIPPER"
+          multiline
+          placeholder={'PT INDOKOM CITRA PERSADA\nJL. INDUSTRI KM.2,5 SIDOKEPUNG - SIDOARJO'}
+          registration={register('shipper')}
+          onSelectValue={(value) => setValue('shipper', value, selectOptions)}
+          onSessionExpired={onSessionExpired}
+          error={errors.shipper?.message}
+        />
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
@@ -153,7 +165,7 @@ export function ShippingSection({
           <FieldError message={errors.referenceNumber?.message} />
         </div>
 
-        {containerSize.trim().toUpperCase() !== 'LCL' ? (
+        {showContainerCount ? (
           <div>
             <FieldLabel htmlFor="containerCount">Jumlah kontainer</FieldLabel>
             <input
@@ -182,7 +194,7 @@ export function ShippingSection({
                   key={size}
                   type="button"
                   onClick={() => {
-                    setCustomSizeMode(false);
+                    setCustomPicked(false);
                     setValue('containerSize', size, { shouldDirty: true, shouldValidate: true });
                   }}
                   className={`min-h-9 rounded-[5px] px-3.5 text-[13px] font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
@@ -197,7 +209,7 @@ export function ShippingSection({
             })}
             <button
               type="button"
-              onClick={() => setCustomSizeMode(true)}
+              onClick={() => setCustomPicked(true)}
               className={`min-h-9 rounded-[5px] px-3.5 text-[13px] font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 customSizeMode
                   ? 'bg-[var(--accent)] text-white'
@@ -205,6 +217,27 @@ export function ShippingSection({
               }`}
             >
               Lainnya
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCustomPicked(false);
+                setValue('containerSize', '', { shouldDirty: true, shouldValidate: true });
+                if (extraContainers.length > 0) {
+                  setValue('extraContainers', [], { shouldDirty: true, shouldValidate: true });
+                }
+                // The count input is hidden now, so it must not keep an invalid value.
+                if (!Number.isInteger(containerCount) || containerCount < 1) {
+                  setValue('containerCount', 1, { shouldDirty: true, shouldValidate: true });
+                }
+              }}
+              className={`min-h-9 rounded-[5px] px-3.5 text-[13px] font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                noSizeMode
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              Tidak diisi
             </button>
           </div>
 
@@ -220,8 +253,13 @@ export function ShippingSection({
           ) : null}
         </div>
         <FieldError message={errors.containerSize?.message} />
+        {noSizeMode ? (
+          <p className="mt-1 text-[12px] text-[var(--muted)]">
+            Untuk shipper dengan rekapan kontainer terpisah: ukuran kontainer tidak dicetak.
+          </p>
+        ) : null}
 
-        {containerSize.trim().toUpperCase() !== 'LCL' ? (
+        {showContainerCount ? (
           <div className="mt-2.5 space-y-2">
             {extraContainers.map((item, idx) => (
               <div
@@ -379,16 +417,30 @@ export function ShippingSection({
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <FieldLabel htmlFor="shipper">Shipper</FieldLabel>
-          <input id="shipper" type="text" className={inputClassName} {...register('shipper')} />
-          <FieldError message={errors.shipper?.message} />
+        <div className="sm:col-span-2">
+          <MemoryCombobox
+            id="shipper"
+            label="Shipper"
+            fieldType="SHIPPER"
+            multiline
+            placeholder={'PT. CAFAM BLESSING INDONESIA\nQQ. ...'}
+            registration={register('shipper')}
+            onSelectValue={(value) => setValue('shipper', value, selectOptions)}
+            onSessionExpired={onSessionExpired}
+            error={errors.shipper?.message}
+          />
         </div>
 
-        <div>
-          <FieldLabel htmlFor="consignee">Consignee</FieldLabel>
-          <input id="consignee" type="text" className={inputClassName} {...register('consignee')} />
-          <FieldError message={errors.consignee?.message} />
+        <div className="sm:col-span-2">
+          <MemoryCombobox
+            id="consignee"
+            label="Consignee"
+            fieldType="CONSIGNEE"
+            registration={register('consignee')}
+            onSelectValue={(value) => setValue('consignee', value, selectOptions)}
+            onSessionExpired={onSessionExpired}
+            error={errors.consignee?.message}
+          />
         </div>
 
         <div>
@@ -403,17 +455,16 @@ export function ShippingSection({
           <FieldError message={errors.vessel?.message} />
         </div>
 
-        <div>
-          <FieldLabel htmlFor="destination">Destination</FieldLabel>
-          <input
-            id="destination"
-            type="text"
-            placeholder="NHAVA SHEVA, INDIA"
-            className={inputClassName}
-            {...register('destination')}
-          />
-          <FieldError message={errors.destination?.message} />
-        </div>
+        <MemoryCombobox
+          id="destination"
+          label="Destination"
+          fieldType="DESTINATION"
+          placeholder="NHAVA SHEVA, INDIA"
+          registration={register('destination')}
+          onSelectValue={(value) => setValue('destination', value, selectOptions)}
+          onSessionExpired={onSessionExpired}
+          error={errors.destination?.message}
+        />
       </div>
     </SectionCard>
   );

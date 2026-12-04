@@ -32,20 +32,21 @@ export const TEMPLATE_LABELS = {
 export const SIGNER_LINES: string[] = ['PRANA ARGENTUM CORPORATION', 'SURABAYA'];
 export const DOCUMENT_CODE_MIDDLE = 'PACS';
 
-export const DEFAULT_BANK: BankInfo = {
+export const NON_PPN_DEFAULT_BANK: BankInfo = {
   bankName: 'Bank Central Asia',
   accountName: 'Juniardi Damar Permanajati',
   accountNumber: '4680496434',
 };
 
-export const BANK_PRESETS: readonly BankInfo[] = [
-  DEFAULT_BANK,
-  {
-    bankName: 'Bank Central Asia',
-    accountName: 'PT. PRANA ARGENTUM',
-    accountNumber: '4656888989',
-  },
-];
+export const PPN_DEFAULT_BANK: BankInfo = {
+  bankName: 'Bank Central Asia',
+  accountName: 'PT. PRANA ARGENTUM',
+  accountNumber: '4656888989',
+};
+
+export const DEFAULT_BANK: BankInfo = NON_PPN_DEFAULT_BANK;
+
+export const BANK_PRESETS: readonly BankInfo[] = [NON_PPN_DEFAULT_BANK, PPN_DEFAULT_BANK];
 
 export const DEFAULT_PREPARER_INITIALS = 'ev';
 export const DEFAULT_PPN_RATE_BPS = 1100;

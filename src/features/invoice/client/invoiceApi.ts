@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { MemoryFieldType } from '@/generated/prisma/enums';
+import { fieldMemoryEntrySchema, type FieldMemoryEntry } from '../schema';
 import { storedDraftSchema } from '../storage/draftStorage';
 import type { EditorSession, InvoiceDraft } from '../types';
 
@@ -22,8 +24,17 @@ type Unauthenticated = { status: 'unauthenticated' };
 export type NextNumberResult =
   { status: 'ok'; invoiceNumber: string } | { status: 'failed' } | Unauthenticated;
 
+export type FieldMemoriesResult =
+  { status: 'ok'; items: FieldMemoryEntry[] } | { status: 'failed' } | Unauthenticated;
+
+export type DeleteFieldMemoryResult =
+  { status: 'deleted' } | { status: 'failed' } | Unauthenticated;
+
 export type LoadRevisionResult =
   | { status: 'loaded'; draft: InvoiceDraft; session: RevisionSession }
+  /** The invoice no longer exists, e.g. it was deleted in Pencatatan. */
+  | { status: 'not_found' }
+  /** Server, network or response error: retrying may succeed. */
   | { status: 'failed' }
   | Unauthenticated;
 
@@ -49,6 +60,8 @@ const invoiceForRevisionSchema = z.object({
 });
 
 const nextNumberSchema = z.object({ suggestedInvoiceNumber: z.string() });
+
+const fieldMemoryListSchema = z.object({ items: z.array(fieldMemoryEntrySchema) });
 
 const UNREACHABLE_MESSAGE = 'Gagal terhubung ke server untuk mencatat invoice.';
 const UNEXPECTED_MESSAGE = 'Respons server tidak dikenali.';
@@ -150,11 +163,18 @@ export async function saveInvoice(
   };
 }
 
+type RequestOptions = { fetchFn?: typeof fetch; signal?: AbortSignal };
+
+/** Previews the next number of the PPN or Non-PPN sequence; an aborted request reports failed. */
 export async function fetchNextInvoiceNumber(
-  fetchFn: typeof fetch = fetch,
+  ppnEnabled: boolean,
+  { fetchFn = fetch, signal }: RequestOptions = {},
 ): Promise<NextNumberResult> {
   try {
-    const res = await fetchFn('/api/invoices/next-number', { cache: 'no-store' });
+    const res = await fetchFn(`/api/invoices/next-number?ppn=${String(ppnEnabled)}`, {
+      cache: 'no-store',
+      signal,
+    });
     if (res.status === 401) {
       return { status: 'unauthenticated' };
     }
@@ -162,6 +182,46 @@ export async function fetchNextInvoiceNumber(
     return res.ok && parsed.success
       ? { status: 'ok', invoiceNumber: parsed.data.suggestedInvoiceNumber }
       : { status: 'failed' };
+  } catch {
+    return { status: 'failed' };
+  }
+}
+
+export async function fetchFieldMemories(
+  type: MemoryFieldType,
+  query: string,
+  { fetchFn = fetch, signal }: RequestOptions = {},
+): Promise<FieldMemoriesResult> {
+  const params = new URLSearchParams({ type, q: query });
+  try {
+    const res = await fetchFn(`/api/field-memories?${params.toString()}`, {
+      cache: 'no-store',
+      signal,
+    });
+    if (res.status === 401) {
+      return { status: 'unauthenticated' };
+    }
+    const parsed = fieldMemoryListSchema.safeParse(await readJson(res));
+    return res.ok && parsed.success
+      ? { status: 'ok', items: parsed.data.items }
+      : { status: 'failed' };
+  } catch {
+    return { status: 'failed' };
+  }
+}
+
+export async function deleteFieldMemoryEntry(
+  id: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<DeleteFieldMemoryResult> {
+  try {
+    const res = await fetchFn(`/api/field-memories/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.status === 401) {
+      return { status: 'unauthenticated' };
+    }
+    return res.ok || res.status === 404 ? { status: 'deleted' } : { status: 'failed' };
   } catch {
     return { status: 'failed' };
   }
@@ -177,6 +237,9 @@ export async function loadInvoiceForRevision(
     });
     if (res.status === 401) {
       return { status: 'unauthenticated' };
+    }
+    if (res.status === 404) {
+      return { status: 'not_found' };
     }
     const parsed = invoiceForRevisionSchema.safeParse(await readJson(res));
     if (!res.ok || !parsed.success) {
