@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PRESETS } from '../presets';
-import type { ContainerEntry, InvoiceLine } from '../types';
+import type { ChargePreset, ContainerEntry, InvoiceLine } from '../types';
 import {
   MAX_INVOICE_LINES,
   buildLineFromPreset,
@@ -289,5 +289,59 @@ describe('togglePresetLine with a container-linked preset', () => {
       [2, "20'"],
       [1, "40'"],
     ]);
+  });
+});
+
+describe('bulk (curah) preset without a unit label', () => {
+  const presetWithoutLabel: ChargePreset = {
+    id: 'bulk-tilamuta',
+    label: 'Muat di Tilamuta',
+    showQty: true,
+    unitLabelFromContainer: false,
+    suggestedPrice: 10_000,
+    taxable: false,
+  };
+  const bulkLine: InvoiceLine = {
+    id: 'bulk-1',
+    description: 'Muat di Tilamuta',
+    showQty: true,
+    unitLabel: '',
+    quantity: 3981.5,
+    unitPrice: 10_000,
+    taxable: false,
+  };
+
+  it('builds a qty line with an empty unit label', () => {
+    const line = buildLineFromPreset(
+      { ...presetWithoutLabel, defaultUnitLabel: '' },
+      '20',
+      'bulk-new',
+    );
+    expect(line).toMatchObject({
+      description: 'Muat di Tilamuta',
+      showQty: true,
+      unitLabel: '',
+      quantity: 1,
+      unitPrice: 10_000,
+    });
+  });
+
+  it('falls back to an empty unit label when defaultUnitLabel is omitted', () => {
+    const line = buildLineFromPreset(presetWithoutLabel, '20', 'bulk-new');
+    expect(line.unitLabel).toBe('');
+    expect(line.showQty).toBe(true);
+  });
+
+  it('saves a decimal-qty line as a preset and ignores qty on re-save', () => {
+    const created = upsertPresetFromLine([], bulkLine, "20'");
+    expect(created.status).toBe('created');
+    expect(created.presets[0]).toMatchObject({
+      showQty: true,
+      unitLabelFromContainer: false,
+      defaultUnitLabel: undefined,
+      suggestedPrice: 10_000,
+    });
+
+    expect(upsertPresetFromLine(created.presets, bulkLine, "20'").status).toBe('unchanged');
   });
 });
