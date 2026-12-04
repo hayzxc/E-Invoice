@@ -44,8 +44,9 @@ export function ShippingSection({
   const isPallets = templateType === 'pallets';
   const isPresetSize = PRESET_SIZES.includes(containerSize as (typeof PRESET_SIZES)[number]);
   const hasSize = containerSize.trim() !== '';
-  // Only remembers that "Lainnya" was picked; the rest follows the value, so a form reset never
-  // leaves the selector stale. An empty value outside "Lainnya" means "Tidak diisi".
+  // Only remembers that "Lainnya" was picked; the rest follows the value. The editor remounts this
+  // section for every draft it loads, so this choice never outlives a form reset. An empty value
+  // outside "Lainnya" means "Tidak diisi".
   const [customPicked, setCustomPicked] = useState(hasSize && !isPresetSize);
   const customSizeMode = customPicked || (hasSize && !isPresetSize);
   const noSizeMode = !customSizeMode && !hasSize;

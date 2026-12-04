@@ -167,6 +167,8 @@ export function InvoiceEditor({
   const [debouncedDraft, setDebouncedDraft] = useState<InvoiceDraft>(watchedDraft);
   const initializedRef = useRef(false);
   const syncedConsignmentRef = useRef('');
+  // Bumped for every draft put into the form; sections keyed on it drop their local UI state.
+  const [formLoadCount, setFormLoadCount] = useState(0);
 
   // Every draft put into the form marks its consignment as already synced, so opening a saved
   // invoice never rewrites its Fumigation lines; only a later Consignment edit does.
@@ -175,6 +177,7 @@ export function InvoiceEditor({
       syncedConsignmentRef.current = consignmentSignature(draft);
       reset(draft);
       setDebouncedDraft(draft);
+      setFormLoadCount((count) => count + 1);
     },
     [reset],
   );
@@ -259,13 +262,20 @@ export function InvoiceEditor({
         setSessionExpired(true);
         return;
       }
-      if (loaded.status === 'failed') {
-        // E.g. the invoice was deleted in Pencatatan. Without starting a real create session the
-        // number preview never runs, so the number would stay frozen across PPN switches.
+      if (loaded.status === 'not_found') {
+        // Deleted in Pencatatan. Start a real create session: without it the number preview
+        // never runs, so the number would stay frozen across PPN switches.
         window.history.replaceState(null, '', window.location.pathname);
         setNumberPreviewRequest((request) => request + 1);
         setToastMessage(
-          'Gagal memuat invoice untuk direvisi (mungkin sudah dihapus). Form dibuka sebagai invoice baru.',
+          'Invoice yang akan direvisi sudah dihapus. Form dibuka sebagai invoice baru.',
+        );
+        return;
+      }
+      if (loaded.status === 'failed') {
+        // Possibly temporary: keep ?editId so reloading the page retries the revision.
+        setToastMessage(
+          'Gagal memuat invoice untuk direvisi. Muat ulang halaman untuk mencoba lagi.',
         );
         return;
       }
@@ -793,6 +803,7 @@ export function InvoiceEditor({
             />
 
             <ShippingSection
+              key={formLoadCount}
               templateType={activeTemplateType}
               register={register}
               errors={errors}

@@ -61,7 +61,7 @@ Satu textarea, satu baris teks sama dengan satu baris cetak tebal. Helper: "Maks
 |---|---|---|
 | Nomor referensi | input teks | placeholder `659687` |
 | Jumlah kontainer | input angka | default 1 |
-| Ukuran kontainer | segmented `20'` `40'` `45'` `LCL` `Lainnya` `Tidak diisi` | `Lainnya` memunculkan input teks; `Tidak diisi` mengosongkan ukuran (shipper dengan rekapan kontainer terpisah), menyembunyikan jumlah & kontainer tambahan, dan baris CONSIGMENT tidak dicetak kecuali diisi manual |
+| Ukuran kontainer | segmented `20'` `40'` `45'` `LCL` `Lainnya` `Tidak diisi` | `Lainnya` memunculkan input teks; `Tidak diisi` mengosongkan ukuran (shipper dengan rekapan kontainer terpisah), menyembunyikan jumlah & kontainer tambahan; nilai consignment tidak dicetak kecuali diisi manual (label CONSIGMENT pindah ke baris komoditas bila komoditas terisi) |
 | Consignment (tercetak) | teks baca-saja `1X20'` + tautan "Ubah manual" | Ubah manual membuka input override |
 | Komoditas | textarea | placeholder `102 BAGS OF CLOVES SYZYGIUM AROMATICUM` |
 | Container / seal | textarea | placeholder `WHSU2443494/WHA1859629` |

@@ -127,14 +127,12 @@ describe('saveInvoice in revision mode', () => {
     });
   });
 
-  it('reports a taken invoice number as a fixable failure, not a conflict', async () => {
-    const fetchFn = fakeFetch(
-      jsonResponse({ code: 'INVOICE_NUMBER_TAKEN', error: 'Nomor sudah dipakai.' }, 409),
-    );
+  it('reports a revision of a deleted invoice as a failure, not a conflict', async () => {
+    const fetchFn = fakeFetch(jsonResponse({ error: 'Invoice tidak ditemukan.' }, 404));
 
     expect(await saveInvoice(session, ALPHA_AGRO_SAMPLE, fetchFn)).toEqual({
       status: 'failed',
-      message: 'Nomor sudah dipakai.',
+      message: 'Invoice tidak ditemukan.',
     });
   });
 });
@@ -262,8 +260,17 @@ describe('loadInvoiceForRevision', () => {
     expect(loaded.draft.referenceNumber).toBe(ALPHA_AGRO_SAMPLE.referenceNumber);
   });
 
-  it('reports failure when the invoice cannot be loaded', async () => {
+  it('reports a missing (deleted) invoice separately from other failures', async () => {
     expect(await loadInvoiceForRevision('x', fakeFetch(jsonResponse({}, 404)))).toEqual({
+      status: 'not_found',
+    });
+  });
+
+  it('reports a server or network error as a retryable failure, not as deleted', async () => {
+    expect(await loadInvoiceForRevision('x', fakeFetch(jsonResponse({}, 503)))).toEqual({
+      status: 'failed',
+    });
+    expect(await loadInvoiceForRevision('x', fakeFetch(new TypeError('offline')))).toEqual({
       status: 'failed',
     });
   });
