@@ -73,7 +73,7 @@ export default async function LoginPage({
           <InvoiceSheet />
         </div>
         <p className="max-w-[28rem] text-[15px] leading-relaxed text-white/85">
-          Buat draft invoice, catat pembayaran, dan unduh PDF siap kirim dari satu tempat.
+          E-Invoice System by Prana Argentum Corporation.
         </p>
       </section>
 
