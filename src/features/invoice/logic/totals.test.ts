@@ -177,4 +177,36 @@ describe('totals & PPN calculations (C1-C13)', () => {
       expect(res.grandTotal).toBe(res.taxableSubtotal + res.ppnAmount + res.nonTaxableSubtotal);
     }
   });
+
+  describe('decimal bulk quantities', () => {
+    const bulkDraft = (quantity: number, unitPrice: number, showQty = true) => ({
+      ppnEnabled: false,
+      ppnRateBps: 1100,
+      lines: [
+        {
+          id: 'bulk',
+          description: 'Muat di Tilamuta',
+          showQty,
+          quantity,
+          unitLabel: '',
+          unitPrice,
+          taxable: false,
+        },
+      ],
+    });
+
+    it('multiplies a decimal qty by the unit price', () => {
+      const res = computeTotals(bulkDraft(3981.5, 10_000));
+      expect(res.lineAmounts['bulk']).toBe(39_815_000);
+      expect(res.grandTotal).toBe(39_815_000);
+    });
+
+    it('rounds a fractional line amount half-up', () => {
+      expect(computeTotals(bulkDraft(0.25, 10_001)).lineAmounts['bulk']).toBe(2_500);
+    });
+
+    it('ignores qty when showQty is off', () => {
+      expect(computeTotals(bulkDraft(3981.5, 10_000, false)).lineAmounts['bulk']).toBe(10_000);
+    });
+  });
 });

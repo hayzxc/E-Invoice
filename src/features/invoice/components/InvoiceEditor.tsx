@@ -5,7 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';
 import { ChevronDown, FilePlus2, Loader2, Save } from 'lucide-react';
-import { createDefaultSettings, createEmptyDraft, createEmptyPalletsDraft } from '../defaults';
+import {
+  createDefaultSettings,
+  createEmptyDraft,
+  createEmptyPalletsDraft,
+  resolveBankOnTaxChange,
+} from '../defaults';
 import {
   cloneLinesWithFreshIds,
   filterFeeTemplatesByType,
@@ -18,7 +23,11 @@ import {
   upsertMessrsMemory,
   type MessrsMemoryEntry,
 } from '../logic/messrsMemory';
-import { syncContainerFumigationLines, upsertPresetFromLine } from '../logic/presetLines';
+import {
+  syncContainerFumigationLines,
+  upsertPresetFromLine,
+  type ConsignmentSyncInput,
+} from '../logic/presetLines';
 import { computeTotals } from '../logic/totals';
 import { buildInvoiceView } from '../logic/viewModel';
 import { PALLETS_PRESETS } from '../presets';
@@ -78,6 +87,14 @@ function countFormErrors(obj: unknown): number {
   return Object.values(obj).reduce<number>((sum, val) => sum + countFormErrors(val), 0);
 }
 
+function consignmentSignature(consignment: ConsignmentSyncInput): string {
+  return JSON.stringify([
+    consignment.containerCount,
+    consignment.containerSize,
+    consignment.extraContainers ?? [],
+  ]);
+}
+
 function hasFormContent(draft: InvoiceDraft): boolean {
   return (
     draft.referenceNumber.trim() !== '' ||
@@ -108,12 +125,18 @@ export function InvoiceEditor({
   const [mobileTab, setMobileTab] = useState<'form' | 'preview'>('form');
   const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  // Set synchronously, unlike `downloading`: a second click that passes validation before the
+  // re-render would otherwise POST again and record the same invoice twice.
+  const saveInFlightRef = useRef(false);
   const [validationSummary, setValidationSummary] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<
     null | { type: 'new' } | { type: 'sample'; sample: 'alpha' | 'arsanta' | 'lcl' | 'pallets' }
   >(null);
   const [session, setSession] = useState<EditorSession>({ mode: 'create' });
   const [sessionExpired, setSessionExpired] = useState(false);
+  const handleSessionExpired = useCallback(() => setSessionExpired(true), []);
+  // 0 until a create session needs a number preview; bumped for each new create session.
+  const [numberPreviewRequest, setNumberPreviewRequest] = useState(0);
 
   const sampleMenuRef = useRef<HTMLDivElement>(null);
   const formContainerRef = useRef<HTMLDivElement>(null);
@@ -139,35 +162,80 @@ export function InvoiceEditor({
 
   const watchedDraft = useWatch({ control }) as InvoiceDraft;
 
+  const activeTemplateType: InvoiceTemplateType = watchedDraft.templateType ?? defaultTemplateType;
+
   const [debouncedDraft, setDebouncedDraft] = useState<InvoiceDraft>(watchedDraft);
   const initializedRef = useRef(false);
-  const prevContainerSizeRef = useRef(watchedDraft.containerSize);
+  const syncedConsignmentRef = useRef('');
+  // Bumped for every draft put into the form; sections keyed on it drop their local UI state.
+  const [formLoadCount, setFormLoadCount] = useState(0);
 
+  // Every draft put into the form marks its consignment as already synced, so opening a saved
+  // invoice never rewrites its Fumigation lines; only a later Consignment edit does.
+  const loadDraftIntoForm = useCallback(
+    (draft: InvoiceDraft) => {
+      syncedConsignmentRef.current = consignmentSignature(draft);
+      reset(draft);
+      setDebouncedDraft(draft);
+      setFormLoadCount((count) => count + 1);
+    },
+    [reset],
+  );
+
+  // Declared before the loading effect: on mount it must still see initializedRef as false.
   useEffect(() => {
     if (!initializedRef.current) {
-      prevContainerSizeRef.current = watchedDraft.containerSize;
       return;
     }
-    if (prevContainerSizeRef.current === watchedDraft.containerSize) {
+    const consignment = {
+      containerCount: watchedDraft.containerCount,
+      containerSize: watchedDraft.containerSize,
+      extraContainers: watchedDraft.extraContainers,
+    };
+    const signature = consignmentSignature(consignment);
+    if (signature === syncedConsignmentRef.current) {
       return;
     }
-    prevContainerSizeRef.current = watchedDraft.containerSize;
-    const synced = syncContainerFumigationLines(
-      watchedDraft.lines,
-      settings.presets,
-      watchedDraft.containerSize,
-    );
-    setValue('lines', synced, { shouldDirty: true, shouldValidate: true });
-  }, [watchedDraft.containerSize, watchedDraft.lines, settings.presets, setValue]);
+    syncedConsignmentRef.current = signature;
+    if (activeTemplateType === 'pallets') {
+      return;
+    }
+    const synced = syncContainerFumigationLines(watchedDraft.lines, settings.presets, consignment);
+    if (synced !== watchedDraft.lines) {
+      setValue('lines', synced, { shouldDirty: true, shouldValidate: true });
+    }
+  }, [
+    activeTemplateType,
+    watchedDraft.containerCount,
+    watchedDraft.containerSize,
+    watchedDraft.extraContainers,
+    watchedDraft.lines,
+    settings.presets,
+    setValue,
+  ]);
 
-  // Preview only: the server assigns the final number on save (first save wins).
-  const showNextInvoiceNumber = useCallback(async () => {
-    const suggested = await fetchNextInvoiceNumber();
-    if (suggested.status === 'unauthenticated') {
-      setSessionExpired(true);
+  // Preview only: the server assigns the final number on save (first save wins). Re-runs for every
+  // new create session and every PPN switch; aborting the previous request keeps a slow answer for
+  // the other tax mode from overwriting the current one.
+  useEffect(() => {
+    if (numberPreviewRequest === 0 || session.mode !== 'create') {
+      return;
     }
-    setValue('invoiceNumber', suggested.status === 'ok' ? suggested.invoiceNumber : '');
-  }, [setValue]);
+    const controller = new AbortController();
+    void (async () => {
+      const suggested = await fetchNextInvoiceNumber(watchedDraft.ppnEnabled, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) {
+        return;
+      }
+      if (suggested.status === 'unauthenticated') {
+        setSessionExpired(true);
+      }
+      setValue('invoiceNumber', suggested.status === 'ok' ? suggested.invoiceNumber : '');
+    })();
+    return () => controller.abort();
+  }, [numberPreviewRequest, session.mode, watchedDraft.ppnEnabled, setValue]);
 
   useEffect(() => {
     const loadedSettings = loadSettings();
@@ -180,13 +248,12 @@ export function InvoiceEditor({
     if (loadedDraft.corrupted) {
       setToastMessage('Draft tersimpan rusak dan telah dikembalikan ke bawaan.');
     }
-    reset(loadedDraft.draft);
-    setDebouncedDraft(loadedDraft.draft);
+    loadDraftIntoForm(loadedDraft.draft);
     initializedRef.current = true;
 
     const editId = new URLSearchParams(window.location.search).get('editId');
     if (!editId) {
-      void showNextInvoiceNumber();
+      setNumberPreviewRequest((request) => request + 1);
       return;
     }
     void (async () => {
@@ -195,16 +262,28 @@ export function InvoiceEditor({
         setSessionExpired(true);
         return;
       }
-      if (loaded.status === 'failed') {
-        setToastMessage('Gagal memuat invoice untuk direvisi.');
+      if (loaded.status === 'not_found') {
+        // Deleted in Pencatatan. Start a real create session: without it the number preview
+        // never runs, so the number would stay frozen across PPN switches.
+        window.history.replaceState(null, '', window.location.pathname);
+        setNumberPreviewRequest((request) => request + 1);
+        setToastMessage(
+          'Invoice yang akan direvisi sudah dihapus. Form dibuka sebagai invoice baru.',
+        );
         return;
       }
-      reset(loaded.draft);
-      setDebouncedDraft(loaded.draft);
+      if (loaded.status === 'failed') {
+        // Possibly temporary: keep ?editId so reloading the page retries the revision.
+        setToastMessage(
+          'Gagal memuat invoice untuk direvisi. Muat ulang halaman untuk mencoba lagi.',
+        );
+        return;
+      }
+      loadDraftIntoForm(loaded.draft);
       setSession(loaded.session);
       setToastMessage(`Mode revisi: Invoice ${loaded.session.originalInvoiceNumber} dimuat.`);
     })();
-  }, [defaultTemplateType, reset, showNextInvoiceNumber]);
+  }, [defaultTemplateType, loadDraftIntoForm]);
 
   useEffect(() => {
     if (!toastMessage) {
@@ -265,18 +344,15 @@ export function InvoiceEditor({
 
   const liveTotals = useMemo(() => computeTotals(watchedDraft), [watchedDraft]);
 
-  const activeTemplateType: InvoiceTemplateType = watchedDraft.templateType ?? defaultTemplateType;
-
   const startCreateSession = useCallback(
     (draft: InvoiceDraft) => {
-      reset(draft);
-      setDebouncedDraft(draft);
+      loadDraftIntoForm(draft);
       setValidationSummary(null);
       setSession({ mode: 'create' });
       window.history.replaceState(null, '', window.location.pathname);
-      void showNextInvoiceNumber();
+      setNumberPreviewRequest((request) => request + 1);
     },
-    [reset, showNextInvoiceNumber],
+    [loadDraftIntoForm],
   );
 
   const applyNewInvoice = useCallback(() => {
@@ -337,6 +413,29 @@ export function InvoiceEditor({
     }
     setPendingAction(null);
   };
+
+  // The header switch and the fee-section switch are two views of this one field; the number
+  // preview effect follows it to the matching PPN / Non-PPN sequence.
+  const applyPpnWithDefaultBank = useCallback(
+    (next: boolean) => {
+      setValue('ppnEnabled', next, { shouldDirty: true, shouldValidate: true });
+      const nextBank = resolveBankOnTaxChange(watchedDraft.bank, next);
+      if (nextBank !== watchedDraft.bank) {
+        setValue('bank.bankName', nextBank.bankName, { shouldDirty: true, shouldValidate: true });
+        setValue('bank.accountName', nextBank.accountName, {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+        setValue('bank.accountNumber', nextBank.accountNumber, {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+      }
+    },
+    [setValue, watchedDraft.bank],
+  );
+
+  const handlePpnChange = (next: boolean) => applyPpnWithDefaultBank(next);
 
   const recordMessrsMemory = useCallback((lines: string[]) => {
     setMessrsMemory((prev) => {
@@ -431,7 +530,7 @@ export function InvoiceEditor({
         shouldDirty: true,
         shouldValidate: true,
       });
-      setValue('ppnEnabled', template.ppnEnabled, { shouldDirty: true, shouldValidate: true });
+      applyPpnWithDefaultBank(template.ppnEnabled);
       if (template.ppnRateBps !== undefined) {
         setValue('ppnRateBps', template.ppnRateBps, { shouldDirty: true, shouldValidate: true });
       }
@@ -447,7 +546,7 @@ export function InvoiceEditor({
       }
       setToastMessage(`Paket rincian "${template.name}" dimuat.`);
     },
-    [activeTemplateType, setValue],
+    [activeTemplateType, applyPpnWithDefaultBank, setValue],
   );
 
   const handleDeleteFeeTemplate = useCallback((id: string) => {
@@ -467,6 +566,10 @@ export function InvoiceEditor({
   }, []);
 
   const onValidDownload = async (validDraft: InvoiceDraft) => {
+    if (saveInFlightRef.current) {
+      return;
+    }
+    saveInFlightRef.current = true;
     setValidationSummary(null);
     recordMessrsMemory(validDraft.messrs);
     setDownloading(true);
@@ -509,6 +612,7 @@ export function InvoiceEditor({
     } catch {
       setToastMessage('Gagal membuat file PDF. Silakan coba lagi.');
     } finally {
+      saveInFlightRef.current = false;
       setDownloading(false);
     }
   };
@@ -627,27 +731,13 @@ export function InvoiceEditor({
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            {validationSummary ? (
+          {validationSummary ? (
+            <div className="flex items-center">
               <span className="text-[13px] font-medium text-[var(--danger)]" role="alert">
                 {validationSummary}
               </span>
-            ) : null}
-
-            <button
-              type="button"
-              disabled={downloading}
-              onClick={handleSubmit(onValidDownload, onInvalidDownload)}
-              className="hidden min-h-9 items-center gap-2 rounded-[6px] bg-[var(--accent)] px-4 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60 lg:inline-flex"
-            >
-              {downloading ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Save className="h-4 w-4" aria-hidden="true" />
-              )}
-              <span>Simpan</span>
-            </button>
-          </div>
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -695,6 +785,9 @@ export function InvoiceEditor({
               register={register}
               errors={errors}
               invoiceDate={watchedDraft.invoiceDate}
+              ppnEnabled={watchedDraft.ppnEnabled}
+              ppnRateBps={watchedDraft.ppnRateBps}
+              onPpnChange={handlePpnChange}
             />
 
             <MessrsSection
@@ -710,6 +803,7 @@ export function InvoiceEditor({
             />
 
             <ShippingSection
+              key={formLoadCount}
               templateType={activeTemplateType}
               register={register}
               errors={errors}
@@ -719,6 +813,7 @@ export function InvoiceEditor({
               extraContainers={watchedDraft.extraContainers ?? []}
               consignmentOverride={watchedDraft.consignmentOverride}
               deliveryDate={watchedDraft.deliveryDate ?? ''}
+              onSessionExpired={handleSessionExpired}
             />
 
             {activeTemplateType === 'fumigation' ? (
@@ -746,15 +841,17 @@ export function InvoiceEditor({
                   ? (settings.palletsPresets ?? PALLETS_PRESETS)
                   : settings.presets
               }
-              containerSize={watchedDraft.containerSize}
+              consignment={{
+                containerCount: watchedDraft.containerCount,
+                containerSize: watchedDraft.containerSize,
+                extraContainers: watchedDraft.extraContainers,
+              }}
               ppnEnabled={watchedDraft.ppnEnabled}
               ppnRateBps={watchedDraft.ppnRateBps}
               pphEnabled={Boolean(watchedDraft.pphEnabled)}
               pphRateBps={watchedDraft.pphRateBps ?? settings.pphRateBps ?? 200}
               errors={errors}
-              onPpnToggle={(next) =>
-                setValue('ppnEnabled', next, { shouldDirty: true, shouldValidate: true })
-              }
+              onPpnToggle={handlePpnChange}
               onPphToggle={(next) =>
                 setValue('pphEnabled', next, { shouldDirty: true, shouldValidate: true })
               }
@@ -782,7 +879,37 @@ export function InvoiceEditor({
           </form>
 
           <div className="sticky bottom-3 z-20">
-            <TotalsPanel draft={watchedDraft} />
+            <TotalsPanel
+              draft={watchedDraft}
+              footer={
+                <div className="hidden items-center justify-between gap-3 lg:flex">
+                  <div className="min-w-0">
+                    {validationSummary ? (
+                      <span className="text-[13px] font-medium text-[var(--danger)]" role="alert">
+                        {validationSummary}
+                      </span>
+                    ) : (
+                      <span className="text-[12px] text-[var(--muted)]">
+                        Catat ke database &amp; unduh PDF
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={downloading}
+                    onClick={handleSubmit(onValidDownload, onInvalidDownload)}
+                    className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-[6px] bg-[var(--accent)] px-5 text-[13px] font-semibold text-white shadow-xs transition-colors duration-150 hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {downloading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Save className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>Simpan</span>
+                  </button>
+                </div>
+              }
+            />
           </div>
         </div>
 

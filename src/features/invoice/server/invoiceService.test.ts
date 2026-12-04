@@ -64,6 +64,7 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
   beforeEach(async () => {
     await db.invoice.deleteMany();
     await db.invoiceSequence.deleteMany();
+    await db.fieldMemory.deleteMany();
   });
 
   function draft(overrides: Partial<InvoiceDraft> = {}): InvoiceDraft {
@@ -99,7 +100,7 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
 
       await revise(
         created.row.id,
-        { expectedVersion: 1, draft: draft({ invoiceNumber: '0001' }) },
+        { expectedVersion: 1, draft: draft({ invoiceNumber: created.assignedInvoiceNumber }) },
         'admin2',
       );
 
@@ -123,22 +124,25 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
       const created = await create({ draft: draft() });
 
       expect(created).toMatchObject({
-        assignedInvoiceNumber: '0001',
+        assignedInvoiceNumber: '26125001',
         numberWasBumped: false,
         version: 1,
       });
       expect(created.row.isRevised).toBe(false);
       const stored = await getInvoiceForRevision(db, created.row.id);
-      expect(stored?.draft.invoiceNumber).toBe('0001');
+      expect(stored?.draft.invoiceNumber).toBe('26125001');
     });
 
     it('lets the first of two concurrent saves win and advances the second', async () => {
       const [a, b] = await Promise.all([
-        create({ draft: draft(), previewedInvoiceNumber: '0001' }),
-        create({ draft: draft(), previewedInvoiceNumber: '0001' }),
+        create({ draft: draft(), previewedInvoiceNumber: '26125001' }),
+        create({ draft: draft(), previewedInvoiceNumber: '26125001' }),
       ]);
 
-      expect([a.assignedInvoiceNumber, b.assignedInvoiceNumber].sort()).toEqual(['0001', '0002']);
+      expect([a.assignedInvoiceNumber, b.assignedInvoiceNumber].sort()).toEqual([
+        '26125001',
+        '26125002',
+      ]);
       expect([a.numberWasBumped, b.numberWasBumped].sort()).toEqual([false, true]);
     });
 
@@ -148,7 +152,7 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
       );
 
       expect(results.map((r) => r.assignedInvoiceNumber).sort()).toEqual(
-        Array.from({ length: 10 }, (_, i) => String(i + 1).padStart(4, '0')),
+        Array.from({ length: 10 }, (_, i) => String(26125001 + i)),
       );
       expect(await db.invoice.count()).toBe(10);
     });
@@ -161,19 +165,19 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
         draft: draft({ invoiceDate: '2026-12-01' }),
       });
 
-      expect(november.assignedInvoiceNumber).toBe('0001');
-      expect(december.assignedInvoiceNumber).toBe('0002');
+      expect(november.assignedInvoiceNumber).toBe('26125001');
+      expect(december.assignedInvoiceNumber).toBe('26125002');
     });
 
     it('skips numbers already present in the archive instead of overwriting them', async () => {
       const legacy = await create({ draft: draft() });
-      await db.invoiceSequence.update({ where: { id: 'default' }, data: { nextSeq: 1 } });
+      await db.invoiceSequence.update({ where: { id: 'non-ppn' }, data: { nextSeq: 26125001 } });
 
       const next = await create({ draft: draft() });
 
-      expect(next.assignedInvoiceNumber).toBe('0002');
+      expect(next.assignedInvoiceNumber).toBe('26125002');
       expect(await getInvoiceForRevision(db, legacy.row.id)).toMatchObject({
-        invoiceNumber: '0001',
+        invoiceNumber: '26125001',
         version: 1,
       });
     });
@@ -181,12 +185,90 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
 
   describe('previewNextInvoiceNumber', () => {
     it('suggests the next free number without consuming it', async () => {
-      expect(await previewNextInvoiceNumber(db)).toBe('0001');
-      expect(await previewNextInvoiceNumber(db)).toBe('0001');
+      expect(await previewNextInvoiceNumber(db, false)).toBe('26125001');
+      expect(await previewNextInvoiceNumber(db, false)).toBe('26125001');
 
       const created = await create({ draft: draft() });
-      expect(created.assignedInvoiceNumber).toBe('0001');
-      expect(await previewNextInvoiceNumber(db)).toBe('0002');
+      expect(created.assignedInvoiceNumber).toBe('26125001');
+      expect(await previewNextInvoiceNumber(db, false)).toBe('26125002');
+    });
+
+    it('previews the sequence of the selected tax mode', async () => {
+      await create({ draft: draft({ ppnEnabled: false }) });
+
+      expect(await previewNextInvoiceNumber(db, true)).toBe('26120001');
+      expect(await previewNextInvoiceNumber(db, false)).toBe('26125002');
+    });
+  });
+
+  describe('shared field memory', () => {
+    function memoryValues() {
+      return db.fieldMemory.findMany({
+        orderBy: { fieldType: 'asc' },
+        select: { fieldType: true, value: true, usageCount: true },
+      });
+    }
+
+    it('remembers shipper, consignee, and destination of a saved invoice', async () => {
+      await create({ draft: draft() });
+
+      expect(await memoryValues()).toEqual([
+        { fieldType: 'SHIPPER', value: 'CV. ALPHA AGRO INDONESIA', usageCount: 1 },
+        { fieldType: 'CONSIGNEE', value: 'VARDHMAN EXOTIC HERBS AND SPICES', usageCount: 1 },
+        { fieldType: 'DESTINATION', value: 'NHAVA SHEVA, INDIA', usageCount: 1 },
+      ]);
+    });
+
+    it('remembers the values of a saved revision', async () => {
+      const created = await create({ draft: draft() });
+
+      await revise(created.row.id, {
+        expectedVersion: 1,
+        draft: draft({ invoiceNumber: created.assignedInvoiceNumber, destination: 'CHENNAI' }),
+      });
+
+      expect(await memoryValues()).toContainEqual({
+        fieldType: 'DESTINATION',
+        value: 'CHENNAI',
+        usageCount: 1,
+      });
+    });
+
+    it('does not remember values of a rejected revision', async () => {
+      const result = await revise('missing-id', {
+        expectedVersion: 1,
+        draft: draft({ invoiceNumber: '26125001', destination: 'CHENNAI' }),
+      });
+
+      expect(result.ok).toBe(false);
+      expect(await memoryValues()).toEqual([]);
+    });
+  });
+
+  describe('PPN and Non-PPN sequences', () => {
+    it('numbers PPN invoices from 26120001, independently of Non-PPN invoices', async () => {
+      const ppnFirst = await create({ draft: draft({ ppnEnabled: true }) });
+      const nonPpn = await create({ draft: draft({ ppnEnabled: false }) });
+      const ppnSecond = await create({ draft: draft({ ppnEnabled: true }) });
+
+      expect(ppnFirst.assignedInvoiceNumber).toBe('26120001');
+      expect(nonPpn.assignedInvoiceNumber).toBe('26125001');
+      expect(ppnSecond.assignedInvoiceNumber).toBe('26120002');
+    });
+
+    it('never duplicates numbers within either sequence under concurrent mixed saves', async () => {
+      const results = await Promise.all(
+        Array.from({ length: 6 }, (_, i) => create({ draft: draft({ ppnEnabled: i % 2 === 0 }) })),
+      );
+
+      expect(results.map((r) => r.assignedInvoiceNumber).sort()).toEqual([
+        '26120001',
+        '26120002',
+        '26120003',
+        '26125001',
+        '26125002',
+        '26125003',
+      ]);
     });
   });
 
@@ -196,7 +278,7 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
 
       const result = await revise(created.row.id, {
         expectedVersion: 1,
-        draft: draft({ invoiceNumber: '0001', vessel: 'MV REVISED' }),
+        draft: draft({ invoiceNumber: created.assignedInvoiceNumber, vessel: 'MV REVISED' }),
       });
 
       expect(result).toMatchObject({ ok: true, version: 2 });
@@ -207,7 +289,10 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
 
     it('rejects a stale revision instead of overwriting the other admin', async () => {
       const created = await create({ draft: draft() });
-      const revision = { expectedVersion: 1, draft: draft({ invoiceNumber: '0001' }) };
+      const revision = {
+        expectedVersion: 1,
+        draft: draft({ invoiceNumber: created.assignedInvoiceNumber }),
+      };
 
       const [first, second] = await Promise.all([
         revise(created.row.id, {
@@ -228,21 +313,49 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
     it('reports NOT_FOUND for an unknown invoice', async () => {
       const result = await revise('missing-id', {
         expectedVersion: 1,
-        draft: draft({ invoiceNumber: '0001' }),
+        draft: draft({ invoiceNumber: '26125001' }),
       });
       expect(result).toEqual({ ok: false, code: 'NOT_FOUND' });
     });
 
-    it("reports INVOICE_NUMBER_TAKEN when renaming onto another invoice's number", async () => {
-      await create({ draft: draft() });
+    it("keeps the stored number when the draft carries another invoice's number", async () => {
+      const first = await create({ draft: draft() });
       const second = await create({ draft: draft() });
 
       const result = await revise(second.row.id, {
         expectedVersion: 1,
-        draft: draft({ invoiceNumber: '0001' }),
+        draft: draft({ invoiceNumber: first.assignedInvoiceNumber }),
       });
 
-      expect(result).toEqual({ ok: false, code: 'INVOICE_NUMBER_TAKEN' });
+      expect(result.ok && result.row.invoiceNo).toBe(second.assignedInvoiceNumber);
+      const stored = await getInvoiceForRevision(db, second.row.id);
+      expect(stored?.draft.invoiceNumber).toBe(second.assignedInvoiceNumber);
+    });
+
+    it('keeps the old number and leaves both sequences alone when switching PPN', async () => {
+      const created = await create({ draft: draft({ ppnEnabled: true }) });
+
+      const result = await revise(created.row.id, {
+        expectedVersion: 1,
+        draft: draft({ invoiceNumber: created.assignedInvoiceNumber, ppnEnabled: false }),
+      });
+
+      expect(result.ok && result.row).toMatchObject({ invoiceNo: '26120001', ppnEnabled: false });
+      expect(await previewNextInvoiceNumber(db, true)).toBe('26120002');
+      expect(await previewNextInvoiceNumber(db, false)).toBe('26125001');
+    });
+
+    it('keeps customer and KET an admin edited in Pencatatan', async () => {
+      const created = await create({ draft: draft() });
+      await patch(created.row.id, { customerName: 'ALPHA GROUP', ket: 'F,NOTA' }, 'admin2');
+
+      const result = await revise(
+        created.row.id,
+        { expectedVersion: 1, draft: draft({ invoiceNumber: created.assignedInvoiceNumber }) },
+        'admin3',
+      );
+
+      expect(result.ok && result.row).toMatchObject({ customer: 'ALPHA GROUP', ket: 'F,NOTA' });
     });
   });
 
@@ -254,7 +367,7 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
 
       const page = await listInvoicesPaginated(db, { ppn: 'all', q: '', page: 3, pageSize: 2 });
 
-      expect(page.rows.map((r) => r.invoiceNo)).toEqual(['0005']);
+      expect(page.rows.map((r) => r.invoiceNo)).toEqual(['26125005']);
       expect(page.pagination).toEqual({ page: 3, pageSize: 2, totalCount: 5, totalPages: 3 });
       const [onlyRow] = page.rows;
       expect(page.summary.grandTotal).toBe((onlyRow?.grandTotal ?? 0) * 5);

@@ -106,6 +106,39 @@ export function suggestKetFromLines(lines: InvoiceLine[], containerSize?: string
   return codes.join(',');
 }
 
+export type RevisedLedgerColumns = { invoiceNumber: string; customerName: string; ket: string };
+
+/**
+ * Ledger columns of a revision. The invoice number never changes, also when the revision
+ * switches PPN / Non-PPN. Customer and KET only follow the revised draft while they still hold
+ * the value derived automatically from the stored invoice: an edit an admin made in Pencatatan
+ * is kept. A KET sent with the revision wins over both.
+ */
+export function resolveRevisedLedgerColumns(
+  stored: { invoiceNumber: string; customerName: string; ket: string; payload: InvoiceDraft },
+  draft: InvoiceDraft,
+  explicit: { ket?: string },
+): RevisedLedgerColumns {
+  const storedAutoCustomer = extractCustomerShortName(stored.payload.messrs ?? []);
+  const storedAutoKet = suggestKetFromLines(
+    stored.payload.lines ?? [],
+    stored.payload.containerSize,
+  );
+
+  return {
+    invoiceNumber: stored.invoiceNumber,
+    customerName:
+      stored.customerName === storedAutoCustomer
+        ? extractCustomerShortName(draft.messrs)
+        : stored.customerName,
+    ket:
+      explicit.ket ??
+      (stored.ket === storedAutoKet
+        ? suggestKetFromLines(draft.lines, draft.containerSize)
+        : stored.ket),
+  };
+}
+
 export function extractContainerSummary(
   draft: Pick<InvoiceDraft, 'containerCount' | 'containerSize' | 'extraContainers'>,
 ): { count20: number; count40: number; countLcl: number } {

@@ -71,11 +71,6 @@ export async function PUT(req: NextRequest, context: RouteContext) {
           },
           { status: 409 },
         );
-      case 'INVOICE_NUMBER_TAKEN':
-        return NextResponse.json(
-          { code: result.code, error: 'Nomor invoice sudah dipakai invoice lain.' },
-          { status: 409 },
-        );
     }
   } catch (error) {
     return databaseError('PUT', error, 'Gagal menyimpan revisi ke database.');

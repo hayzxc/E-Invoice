@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { TEMPLATE_LABELS } from '../constants';
 import { createDefaultSettings } from '../defaults';
 import { ALPHA_AGRO_SAMPLE, ARSANTA_CAFAM_SAMPLE, PALLETS_INDOKOM_SAMPLE } from '../samples';
+import type { InvoiceDraft } from '../types';
 import { buildInvoiceView } from './viewModel';
 
 describe('buildInvoiceView', () => {
@@ -138,5 +140,155 @@ describe('buildInvoiceView', () => {
     );
     expect(view.footer.documentCode).toBe('0 /PACS/024');
     expect(view.footer.initials).toBe('EV');
+  });
+});
+
+describe('buildInvoiceView omits empty fields', () => {
+  const settings = createDefaultSettings();
+
+  const blankDetails: Partial<InvoiceDraft> = {
+    referenceNumber: ' ',
+    containerSealNumber: '',
+    shipper: '\n',
+    consignee: '',
+    vessel: '  ',
+    destination: '',
+    fumigationDate: '',
+    fumigationPlace: '',
+    certificateNumbers: [],
+    certificateDate: '',
+  };
+
+  const keysOf = (draft: InvoiceDraft) =>
+    buildInvoiceView(draft, settings).detailRows.map((row) => row.key);
+
+  it('prints only the filled detail rows of a fumigation invoice', () => {
+    expect(keysOf({ ...ALPHA_AGRO_SAMPLE, ...blankDetails })).toEqual(['consignment', 'commodity']);
+  });
+
+  it('keeps the consignment row spaced when no commodity follows it', () => {
+    const view = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, ...blankDetails, commodity: '' },
+      settings,
+    );
+    expect(view.detailRows).toEqual([
+      expect.objectContaining({ key: 'consignment', valueLines: ["1X20'"], gapAfter: 1 }),
+    ]);
+  });
+
+  it('moves the consignment label onto the commodity when no consignment is printed', () => {
+    const view = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, ...blankDetails, containerSize: '' },
+      settings,
+    );
+    expect(view.detailRows).toEqual([
+      expect.objectContaining({
+        key: 'commodity',
+        label: TEMPLATE_LABELS.consignment,
+        labelSize: 12,
+        gapAfter: 1,
+      }),
+    ]);
+  });
+
+  it('prints no detail rows when every detail is empty', () => {
+    expect(
+      keysOf({ ...ALPHA_AGRO_SAMPLE, ...blankDetails, containerSize: '', commodity: '' }),
+    ).toEqual([]);
+  });
+
+  it('prints the fumigation date without a place column when the place is empty', () => {
+    const row = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, fumigationPlace: ' ' },
+      settings,
+    ).detailRows.find((r) => r.key === 'fumigationDatePlace');
+    expect(row?.valueLines).toEqual(['January 9, 2025']);
+    expect(row?.extra).toBeUndefined();
+  });
+
+  it('prints the fumigation place even when the date is empty', () => {
+    const row = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, fumigationDate: '' },
+      settings,
+    ).detailRows.find((r) => r.key === 'fumigationDatePlace');
+    expect(row?.valueLines).toEqual(['']);
+    expect(row?.extra).toEqual({ text: 'DEPO - PATRIOTS', startsAtColumn: 'H' });
+  });
+
+  it('omits empty shipper and delivery rows on a pallets invoice', () => {
+    expect(
+      keysOf({
+        ...PALLETS_INDOKOM_SAMPLE,
+        referenceNumber: '',
+        shipper: '',
+        deliveryDate: '',
+        deliveryPlace: '',
+      }),
+    ).toEqual(['consignment', 'commodity']);
+  });
+
+  it('prints the pallets delivery place when only the place is filled', () => {
+    const row = buildInvoiceView(
+      { ...PALLETS_INDOKOM_SAMPLE, deliveryDate: '', deliveryPlace: 'Gudang Sidoarjo' },
+      settings,
+    ).detailRows.find((r) => r.key === 'deliveryDatePlace');
+    expect(row?.extra).toEqual({ text: 'Gudang Sidoarjo', startsAtColumn: 'H' });
+  });
+
+  it('prints only the filled bank rows', () => {
+    const view = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, bank: { bankName: 'BCA', accountName: ' ', accountNumber: '123' } },
+      settings,
+    );
+    expect(view.bank.rows).toEqual([
+      { label: TEMPLATE_LABELS.bankName, value: 'BCA' },
+      { label: TEMPLATE_LABELS.accountNo, value: '123' },
+    ]);
+  });
+
+  it('prints no bank rows when the bank details are empty', () => {
+    const view = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, bank: { bankName: '', accountName: '', accountNumber: '' } },
+      settings,
+    );
+    expect(view.bank.rows).toEqual([]);
+  });
+});
+
+describe('buildInvoiceView bulk quantity text', () => {
+  const settings = createDefaultSettings();
+  const baseLine = ALPHA_AGRO_SAMPLE.lines[0];
+  if (!baseLine) {
+    throw new Error('Sample line missing');
+  }
+
+  const bulkLine = (quantity: number) => ({
+    ...baseLine,
+    id: 'bulk',
+    description: 'Muat di Tilamuta',
+    showQty: true,
+    quantity,
+    unitLabel: '',
+    unitPrice: 10_000,
+  });
+
+  const bulkRow = (quantity: number) => {
+    const view = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, lines: [...ALPHA_AGRO_SAMPLE.lines, bulkLine(quantity)] },
+      settings,
+    );
+    return view.feeRows.find((row) => row.description === 'Muat di Tilamuta');
+  };
+
+  it('prints a decimal bulk quantity with a dot and no unit label', () => {
+    expect(bulkRow(3981.5)).toMatchObject({
+      qtyText: '3981.5',
+      unitLabel: '',
+      amountText: '39.815.000',
+    });
+  });
+
+  it('prints a fractional quantity below one', () => {
+    expect(bulkRow(0.25)).toMatchObject({ qtyText: '0.25' });
   });
 });

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MemoryFieldType } from '@/generated/prisma/enums';
 import { MONEY_LIMIT } from './constants';
 import { isValidIsoDate } from './logic/dates';
 import { computeTotals } from './logic/totals';
@@ -32,7 +33,10 @@ export const invoiceLineSchema = z.object({
   quantity: z
     .number({ invalid_type_error: 'Qty harus berupa angka' })
     .gt(0, 'Qty harus lebih dari 0')
-    .max(999, 'Qty maksimal 999'),
+    .max(1_000_000, 'Qty maksimal 1.000.000')
+    .refine((value) => Math.abs(value * 1000 - Math.round(value * 1000)) < 1e-6, {
+      message: 'Qty maksimal 3 angka desimal',
+    }),
   unitLabel: z.string().max(6, 'Satuan maksimal 6 karakter'),
   unitPrice: z
     .number({ invalid_type_error: 'Harga harus berupa angka bulat' })
@@ -77,11 +81,8 @@ const invoiceDraftObjectSchema = z.object({
     .int('Jumlah kontainer harus berupa angka bulat')
     .min(1, 'Jumlah kontainer minimal 1')
     .max(99, 'Jumlah kontainer maksimal 99'),
-  containerSize: z
-    .string()
-    .trim()
-    .min(1, 'Ukuran kontainer wajib diisi')
-    .max(6, 'Ukuran kontainer maksimal 6 karakter'),
+  // Empty is allowed: some shippers keep a separate container recap, so no consignment is printed.
+  containerSize: z.string().trim().max(6, 'Ukuran kontainer maksimal 6 karakter'),
   extraContainers: z
     .array(
       z.object({
@@ -227,10 +228,31 @@ export const listInvoicesQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(MAX_INVOICE_PAGE_SIZE).default(50),
 });
 
+export const nextInvoiceNumberQuerySchema = z.object({
+  ppn: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+});
+
+export const MAX_FIELD_MEMORY_RESULTS = 25;
+
+export const fieldMemoryQuerySchema = z.object({
+  type: z.nativeEnum(MemoryFieldType),
+  q: z.string().trim().max(100).default(''),
+  limit: z.coerce.number().int().min(1).max(MAX_FIELD_MEMORY_RESULTS).default(15),
+});
+
+export const fieldMemoryEntrySchema = z.object({ id: z.string(), value: z.string() });
+
+export const fieldMemoryIdSchema = z.string().min(1).max(64);
+
 export type CreateInvoiceRequest = z.infer<typeof createInvoiceRequestSchema>;
 export type ReviseInvoiceRequest = z.infer<typeof reviseInvoiceRequestSchema>;
 export type PatchInvoiceMetadata = z.infer<typeof patchInvoiceMetadataSchema>;
 export type ListInvoicesQuery = z.infer<typeof listInvoicesQuerySchema>;
+export type FieldMemoryQuery = z.infer<typeof fieldMemoryQuerySchema>;
+export type FieldMemoryEntry = z.infer<typeof fieldMemoryEntrySchema>;
 
 export const chargePresetSchema = z.object({
   id: z.string().min(1),
@@ -249,7 +271,7 @@ export const appSettingsSchema = z.object({
   ppnRateBps: z.number().int().min(0).max(10_000),
   pphRateBps: z.number().int().min(0).max(10_000).optional(),
   paperSize: z.enum(['LEGAL', 'A4']),
-  letterheadUnits: z.number().int().min(0).max(10),
+  letterheadUnits: z.number().int().min(0).max(20),
   presets: z.array(chargePresetSchema).max(30),
   palletsPresets: z.array(chargePresetSchema).max(30).optional(),
 });
