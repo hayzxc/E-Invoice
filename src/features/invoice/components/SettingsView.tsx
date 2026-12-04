@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AppHeader } from './AppHeader';
 import { FieldLabel, SectionCard, inputClassName } from './sections/FormField';
+import { saveMyPreparerInitials } from '@/features/auth/client/profileApi';
 import { DEFAULT_PPH_RATE_BPS } from '../constants';
 import { createDefaultSettings } from '../defaults';
 import { removeFeeTemplate } from '../logic/feeTemplates';
@@ -212,8 +213,20 @@ function PresetListSection({
   );
 }
 
-export function SettingsView({ userDisplayName }: { userDisplayName: string }) {
+export function SettingsView({
+  userDisplayName,
+  savedPreparerInitials,
+  autoPreparerInitials,
+}: {
+  userDisplayName: string;
+  /** "Inisial saya" stored on the account; null means the automatic initials are used. */
+  savedPreparerInitials: string | null;
+  autoPreparerInitials: string;
+}) {
   const [settings, setSettings] = useState<AppSettings>(() => createDefaultSettings());
+  const [myInitialsText, setMyInitialsText] = useState(savedPreparerInitials ?? '');
+  const [storedMyInitials, setStoredMyInitials] = useState(savedPreparerInitials);
+  const [saving, setSaving] = useState(false);
   const [feeTemplates, setFeeTemplates] = useState<SavedFeeTemplate[]>([]);
   const [ppnPercentText, setPpnPercentText] = useState('11');
   const [pphPercentText, setPphPercentText] = useState('2');
@@ -239,8 +252,35 @@ export function SettingsView({ userDisplayName }: { userDisplayName: string }) {
       : fallback;
   };
 
-  const handleSave = (event: React.FormEvent) => {
+  // Saves "Inisial saya" to the account when it changed. Returns an error message, or null.
+  const saveMyInitialsIfChanged = async (): Promise<string | null> => {
+    if (myInitialsText.trim() === (storedMyInitials ?? '')) {
+      return null;
+    }
+    const result = await saveMyPreparerInitials(myInitialsText);
+    switch (result.status) {
+      case 'ok':
+        setStoredMyInitials(result.preparerInitials);
+        setMyInitialsText(result.preparerInitials ?? '');
+        return null;
+      case 'invalid':
+        return result.message;
+      case 'unauthenticated':
+        return 'Sesi login berakhir. Silakan login ulang untuk menyimpan inisial.';
+      case 'failed':
+        return 'Inisial gagal disimpan ke akun. Coba lagi.';
+    }
+  };
+
+  const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (saving) {
+      return;
+    }
+    setSaving(true);
+    const initialsError = await saveMyInitialsIfChanged();
+    setSaving(false);
+
     const ppnRateBps = parseRateBps(ppnPercentText, settings.ppnRateBps);
     const pphRateBps = parseRateBps(pphPercentText, settings.pphRateBps ?? DEFAULT_PPH_RATE_BPS);
 
@@ -252,7 +292,9 @@ export function SettingsView({ userDisplayName }: { userDisplayName: string }) {
     const settingsOk = saveSettings(nextSettings);
     const templatesOk = saveFeeTemplates(feeTemplates);
     setSettings(nextSettings);
-    if (settingsOk && templatesOk) {
+    if (initialsError) {
+      setStatusMessage(initialsError);
+    } else if (settingsOk && templatesOk) {
       setStatusMessage(
         'Semua pengaturan dan modul rincian biaya disimpan. Berlaku untuk invoice baru dan preview.',
       );
@@ -425,19 +467,20 @@ export function SettingsView({ userDisplayName }: { userDisplayName: string }) {
           <SectionCard title="Dokumen & Tarif Pajak">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
               <div>
-                <FieldLabel htmlFor="defaultInitials">Inisial pembuat</FieldLabel>
+                <FieldLabel htmlFor="myInitials">Inisial saya</FieldLabel>
                 <input
-                  id="defaultInitials"
+                  id="myInitials"
                   type="text"
-                  value={settings.defaultPreparerInitials}
-                  onChange={(e) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      defaultPreparerInitials: e.target.value,
-                    }))
-                  }
+                  maxLength={10}
+                  placeholder={autoPreparerInitials}
+                  aria-describedby="myInitialsHint"
+                  value={myInitialsText}
+                  onChange={(e) => setMyInitialsText(e.target.value)}
                   className={inputClassName}
                 />
+                <p id="myInitialsHint" className="mt-1 text-[11px] text-[var(--muted)]">
+                  Tersimpan di akun. Kosongkan untuk memakai inisial otomatis dari username.
+                </p>
               </div>
 
               <div>
@@ -678,7 +721,8 @@ export function SettingsView({ userDisplayName }: { userDisplayName: string }) {
 
             <button
               type="submit"
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-4 text-[13px] font-medium text-white hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              disabled={saving}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-4 text-[13px] font-medium text-white hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-60"
             >
               <Save className="h-4 w-4" aria-hidden="true" />
               <span>Simpan pengaturan</span>

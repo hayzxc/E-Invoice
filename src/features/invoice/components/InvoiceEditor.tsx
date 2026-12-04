@@ -112,11 +112,20 @@ function hasFormContent(draft: InvoiceDraft): boolean {
 export function InvoiceEditor({
   defaultTemplateType = 'fumigation',
   userDisplayName,
+  preparerInitials,
 }: {
   defaultTemplateType?: InvoiceTemplateType;
   userDisplayName: string;
+  /** The signed-in user's initials; every new empty draft starts with them. */
+  preparerInitials: string;
 }) {
   const [settings, setSettings] = useState<AppSettings>(() => createDefaultSettings());
+  // Settings for building empty drafts only, never saved: the browser-wide default initials give
+  // way to the signed-in user's own.
+  const draftSettings = useMemo(
+    () => ({ ...settings, defaultPreparerInitials: preparerInitials }),
+    [settings, preparerInitials],
+  );
   const [messrsMemory, setMessrsMemory] = useState<MessrsMemoryEntry[]>([]);
   const [feeTemplates, setFeeTemplates] = useState<SavedFeeTemplate[]>([]);
   const [storageAvailable, setStorageAvailable] = useState(true);
@@ -146,8 +155,8 @@ export function InvoiceEditor({
     mode: 'onBlur',
     defaultValues:
       defaultTemplateType === 'pallets'
-        ? createEmptyPalletsDraft(settings)
-        : createEmptyDraft(settings),
+        ? createEmptyPalletsDraft(draftSettings)
+        : createEmptyDraft(draftSettings),
   });
 
   const {
@@ -243,7 +252,10 @@ export function InvoiceEditor({
     setMessrsMemory(loadMessrsMemory());
     setFeeTemplates(loadFeeTemplates());
 
-    const loadedDraft = loadDraft(loadedSettings.settings, defaultTemplateType);
+    const loadedDraft = loadDraft(
+      { ...loadedSettings.settings, defaultPreparerInitials: preparerInitials },
+      defaultTemplateType,
+    );
     setStorageAvailable(loadedDraft.storageAvailable);
     if (loadedDraft.corrupted) {
       setToastMessage('Draft tersimpan rusak dan telah dikembalikan ke bawaan.');
@@ -283,7 +295,8 @@ export function InvoiceEditor({
       setSession(loaded.session);
       setToastMessage(`Mode revisi: Invoice ${loaded.session.originalInvoiceNumber} dimuat.`);
     })();
-  }, [defaultTemplateType, loadDraftIntoForm]);
+    // preparerInitials comes from the server render, so it is fixed for this page load.
+  }, [defaultTemplateType, loadDraftIntoForm, preparerInitials]);
 
   useEffect(() => {
     if (!toastMessage) {
@@ -359,10 +372,10 @@ export function InvoiceEditor({
     clearDraft(defaultTemplateType);
     startCreateSession(
       defaultTemplateType === 'pallets'
-        ? createEmptyPalletsDraft(settings)
-        : createEmptyDraft(settings),
+        ? createEmptyPalletsDraft(draftSettings)
+        : createEmptyDraft(draftSettings),
     );
-  }, [defaultTemplateType, settings, startCreateSession]);
+  }, [defaultTemplateType, draftSettings, startCreateSession]);
 
   const applySample = useCallback(
     (sampleKey: 'alpha' | 'arsanta' | 'lcl' | 'pallets') => {
