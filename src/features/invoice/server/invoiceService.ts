@@ -199,8 +199,8 @@ async function allocateAndCreate(
         };
       });
     } catch (error) {
-      // A revision may rename an invoice onto the chosen number without taking the
-      // sequence lock; a fresh transaction then sees that number as taken and skips it.
+      // The sequence lock already serializes allocation; a unique violation can still come from a
+      // number written outside the app (e.g. an import). A fresh transaction skips it as taken.
       if (attempt < MAX_CREATE_ATTEMPTS && isPrismaError(error, 'P2002')) {
         continue;
       }

@@ -32,6 +32,9 @@ export type DeleteFieldMemoryResult =
 
 export type LoadRevisionResult =
   | { status: 'loaded'; draft: InvoiceDraft; session: RevisionSession }
+  /** The invoice no longer exists, e.g. it was deleted in Pencatatan. */
+  | { status: 'not_found' }
+  /** Server, network or response error: retrying may succeed. */
   | { status: 'failed' }
   | Unauthenticated;
 
@@ -234,6 +237,9 @@ export async function loadInvoiceForRevision(
     });
     if (res.status === 401) {
       return { status: 'unauthenticated' };
+    }
+    if (res.status === 404) {
+      return { status: 'not_found' };
     }
     const parsed = invoiceForRevisionSchema.safeParse(await readJson(res));
     if (!res.ok || !parsed.success) {
