@@ -74,7 +74,7 @@ export function HeaderSection({
         <p id="invoiceTaxTypeHint" className="mt-1 text-[12px] text-[var(--muted)]">
           {isCreate
             ? 'Invoice PPN dan Non-PPN memakai nomor urut terpisah.'
-            : 'Nomor invoice tidak berubah saat revisi.'}
+            : 'Revisi tetap memakai nomor lama, juga saat jenis PPN / Non-PPN diganti.'}
         </p>
       </div>
 
@@ -84,17 +84,17 @@ export function HeaderSection({
           <input
             id="invoiceNumber"
             type="text"
-            readOnly={isCreate}
-            aria-describedby={isCreate ? 'invoiceNumberHint' : undefined}
+            readOnly
+            aria-describedby="invoiceNumberHint"
             placeholder={isCreate ? 'Otomatis' : undefined}
-            className={`${inputClassName} tabular-nums ${isCreate ? 'bg-[var(--bg)] text-[var(--muted)]' : ''}`}
+            className={`${inputClassName} tabular-nums bg-[var(--bg)] text-[var(--muted)]`}
             {...register('invoiceNumber')}
           />
-          {isCreate ? (
-            <p id="invoiceNumberHint" className="mt-1 text-[12px] text-[var(--muted)]">
-              Otomatis saat disimpan; jika sudah dipakai admin lain, nomor berikutnya dipakai.
-            </p>
-          ) : null}
+          <p id="invoiceNumberHint" className="mt-1 text-[12px] text-[var(--muted)]">
+            {isCreate
+              ? 'Otomatis saat disimpan; jika sudah dipakai admin lain, nomor berikutnya dipakai.'
+              : 'Terkunci: revisi memakai nomor lama.'}
+          </p>
           <FieldError message={errors.invoiceNumber?.message} />
         </div>
 

@@ -5,7 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';
 import { ChevronDown, FilePlus2, Loader2, Save } from 'lucide-react';
-import { createDefaultSettings, createEmptyDraft, createEmptyPalletsDraft } from '../defaults';
+import {
+  createDefaultSettings,
+  createEmptyDraft,
+  createEmptyPalletsDraft,
+  resolveBankOnTaxChange,
+} from '../defaults';
 import {
   cloneLinesWithFreshIds,
   filterFeeTemplatesByType,
@@ -120,6 +125,9 @@ export function InvoiceEditor({
   const [mobileTab, setMobileTab] = useState<'form' | 'preview'>('form');
   const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  // Set synchronously, unlike `downloading`: a second click that passes validation before the
+  // re-render would otherwise POST again and record the same invoice twice.
+  const saveInFlightRef = useRef(false);
   const [validationSummary, setValidationSummary] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<
     null | { type: 'new' } | { type: 'sample'; sample: 'alpha' | 'arsanta' | 'lcl' | 'pallets' }
@@ -392,8 +400,26 @@ export function InvoiceEditor({
 
   // The header switch and the fee-section switch are two views of this one field; the number
   // preview effect follows it to the matching PPN / Non-PPN sequence.
-  const handlePpnChange = (next: boolean) =>
-    setValue('ppnEnabled', next, { shouldDirty: true, shouldValidate: true });
+  const applyPpnWithDefaultBank = useCallback(
+    (next: boolean) => {
+      setValue('ppnEnabled', next, { shouldDirty: true, shouldValidate: true });
+      const nextBank = resolveBankOnTaxChange(watchedDraft.bank, next);
+      if (nextBank !== watchedDraft.bank) {
+        setValue('bank.bankName', nextBank.bankName, { shouldDirty: true, shouldValidate: true });
+        setValue('bank.accountName', nextBank.accountName, {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+        setValue('bank.accountNumber', nextBank.accountNumber, {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+      }
+    },
+    [setValue, watchedDraft.bank],
+  );
+
+  const handlePpnChange = (next: boolean) => applyPpnWithDefaultBank(next);
 
   const recordMessrsMemory = useCallback((lines: string[]) => {
     setMessrsMemory((prev) => {
@@ -488,7 +514,7 @@ export function InvoiceEditor({
         shouldDirty: true,
         shouldValidate: true,
       });
-      setValue('ppnEnabled', template.ppnEnabled, { shouldDirty: true, shouldValidate: true });
+      applyPpnWithDefaultBank(template.ppnEnabled);
       if (template.ppnRateBps !== undefined) {
         setValue('ppnRateBps', template.ppnRateBps, { shouldDirty: true, shouldValidate: true });
       }
@@ -504,7 +530,7 @@ export function InvoiceEditor({
       }
       setToastMessage(`Paket rincian "${template.name}" dimuat.`);
     },
-    [activeTemplateType, setValue],
+    [activeTemplateType, applyPpnWithDefaultBank, setValue],
   );
 
   const handleDeleteFeeTemplate = useCallback((id: string) => {
@@ -524,6 +550,10 @@ export function InvoiceEditor({
   }, []);
 
   const onValidDownload = async (validDraft: InvoiceDraft) => {
+    if (saveInFlightRef.current) {
+      return;
+    }
+    saveInFlightRef.current = true;
     setValidationSummary(null);
     recordMessrsMemory(validDraft.messrs);
     setDownloading(true);
@@ -566,6 +596,7 @@ export function InvoiceEditor({
     } catch {
       setToastMessage('Gagal membuat file PDF. Silakan coba lagi.');
     } finally {
+      saveInFlightRef.current = false;
       setDownloading(false);
     }
   };

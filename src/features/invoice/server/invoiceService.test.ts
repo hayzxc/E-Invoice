@@ -318,7 +318,7 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
       expect(result).toEqual({ ok: false, code: 'NOT_FOUND' });
     });
 
-    it("reports INVOICE_NUMBER_TAKEN when renaming onto another invoice's number", async () => {
+    it("keeps the stored number when the draft carries another invoice's number", async () => {
       const first = await create({ draft: draft() });
       const second = await create({ draft: draft() });
 
@@ -327,7 +327,35 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
         draft: draft({ invoiceNumber: first.assignedInvoiceNumber }),
       });
 
-      expect(result).toEqual({ ok: false, code: 'INVOICE_NUMBER_TAKEN' });
+      expect(result.ok && result.row.invoiceNo).toBe(second.assignedInvoiceNumber);
+      const stored = await getInvoiceForRevision(db, second.row.id);
+      expect(stored?.draft.invoiceNumber).toBe(second.assignedInvoiceNumber);
+    });
+
+    it('keeps the old number and leaves both sequences alone when switching PPN', async () => {
+      const created = await create({ draft: draft({ ppnEnabled: true }) });
+
+      const result = await revise(created.row.id, {
+        expectedVersion: 1,
+        draft: draft({ invoiceNumber: created.assignedInvoiceNumber, ppnEnabled: false }),
+      });
+
+      expect(result.ok && result.row).toMatchObject({ invoiceNo: '26120001', ppnEnabled: false });
+      expect(await previewNextInvoiceNumber(db, true)).toBe('26120002');
+      expect(await previewNextInvoiceNumber(db, false)).toBe('26125001');
+    });
+
+    it('keeps customer and KET an admin edited in Pencatatan', async () => {
+      const created = await create({ draft: draft() });
+      await patch(created.row.id, { customerName: 'ALPHA GROUP', ket: 'F,NOTA' }, 'admin2');
+
+      const result = await revise(
+        created.row.id,
+        { expectedVersion: 1, draft: draft({ invoiceNumber: created.assignedInvoiceNumber }) },
+        'admin3',
+      );
+
+      expect(result.ok && result.row).toMatchObject({ customer: 'ALPHA GROUP', ket: 'F,NOTA' });
     });
   });
 

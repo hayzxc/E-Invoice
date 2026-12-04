@@ -99,19 +99,16 @@ describe('PUT /api/invoices/[id]', () => {
     expect((await PUT(request('PUT', validRevision), context)).status).toBe(404);
   });
 
-  it.each(['VERSION_CONFLICT', 'INVOICE_NUMBER_TAKEN'] as const)(
-    'returns 409 with code %s',
-    async (code) => {
-      vi.mocked(service.reviseInvoice).mockResolvedValue({ ok: false, code });
+  it('returns 409 with code VERSION_CONFLICT', async () => {
+    vi.mocked(service.reviseInvoice).mockResolvedValue({ ok: false, code: 'VERSION_CONFLICT' });
 
-      const res = await PUT(request('PUT', validRevision), context);
-      const body = await res.json();
+    const res = await PUT(request('PUT', validRevision), context);
+    const body = await res.json();
 
-      expect(res.status).toBe(409);
-      expect(body.code).toBe(code);
-      expect(typeof body.error).toBe('string');
-    },
-  );
+    expect(res.status).toBe(409);
+    expect(body.code).toBe('VERSION_CONFLICT');
+    expect(typeof body.error).toBe('string');
+  });
 
   it('returns 503 without leaking internal details', async () => {
     vi.mocked(service.reviseInvoice).mockRejectedValue(new Error('relation does not exist'));

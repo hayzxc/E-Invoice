@@ -43,7 +43,14 @@ export function ShippingSection({
 }) {
   const isPallets = templateType === 'pallets';
   const isPresetSize = PRESET_SIZES.includes(containerSize as (typeof PRESET_SIZES)[number]);
-  const [customSizeMode, setCustomSizeMode] = useState(!isPresetSize);
+  const hasSize = containerSize.trim() !== '';
+  // Only remembers that "Lainnya" was picked; the rest follows the value, so a form reset never
+  // leaves the selector stale. An empty value outside "Lainnya" means "Tidak diisi".
+  const [customPicked, setCustomPicked] = useState(hasSize && !isPresetSize);
+  const customSizeMode = customPicked || (hasSize && !isPresetSize);
+  const noSizeMode = !customSizeMode && !hasSize;
+  const isLcl = containerSize.trim().toUpperCase() === 'LCL';
+  const showContainerCount = !noSizeMode && !isLcl;
   const [overrideOpen, setOverrideOpen] = useState(consignmentOverride.trim().length > 0);
 
   const printedConsignment = buildConsignmentText(
@@ -157,7 +164,7 @@ export function ShippingSection({
           <FieldError message={errors.referenceNumber?.message} />
         </div>
 
-        {containerSize.trim().toUpperCase() !== 'LCL' ? (
+        {showContainerCount ? (
           <div>
             <FieldLabel htmlFor="containerCount">Jumlah kontainer</FieldLabel>
             <input
@@ -186,7 +193,7 @@ export function ShippingSection({
                   key={size}
                   type="button"
                   onClick={() => {
-                    setCustomSizeMode(false);
+                    setCustomPicked(false);
                     setValue('containerSize', size, { shouldDirty: true, shouldValidate: true });
                   }}
                   className={`min-h-9 rounded-[5px] px-3.5 text-[13px] font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
@@ -201,7 +208,7 @@ export function ShippingSection({
             })}
             <button
               type="button"
-              onClick={() => setCustomSizeMode(true)}
+              onClick={() => setCustomPicked(true)}
               className={`min-h-9 rounded-[5px] px-3.5 text-[13px] font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 customSizeMode
                   ? 'bg-[var(--accent)] text-white'
@@ -209,6 +216,27 @@ export function ShippingSection({
               }`}
             >
               Lainnya
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCustomPicked(false);
+                setValue('containerSize', '', { shouldDirty: true, shouldValidate: true });
+                if (extraContainers.length > 0) {
+                  setValue('extraContainers', [], { shouldDirty: true, shouldValidate: true });
+                }
+                // The count input is hidden now, so it must not keep an invalid value.
+                if (!Number.isInteger(containerCount) || containerCount < 1) {
+                  setValue('containerCount', 1, { shouldDirty: true, shouldValidate: true });
+                }
+              }}
+              className={`min-h-9 rounded-[5px] px-3.5 text-[13px] font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                noSizeMode
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              Tidak diisi
             </button>
           </div>
 
@@ -224,8 +252,13 @@ export function ShippingSection({
           ) : null}
         </div>
         <FieldError message={errors.containerSize?.message} />
+        {noSizeMode ? (
+          <p className="mt-1 text-[12px] text-[var(--muted)]">
+            Untuk shipper dengan rekapan kontainer terpisah: ukuran kontainer tidak dicetak.
+          </p>
+        ) : null}
 
-        {containerSize.trim().toUpperCase() !== 'LCL' ? (
+        {showContainerCount ? (
           <div className="mt-2.5 space-y-2">
             {extraContainers.map((item, idx) => (
               <div

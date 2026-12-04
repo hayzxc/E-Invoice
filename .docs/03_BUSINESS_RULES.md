@@ -101,7 +101,7 @@ Tanggal disimpan sebagai string ISO `YYYY-MM-DD` dan di-parse manual (bukan `new
 | `messrs` | 1 sampai 5 baris, baris pertama wajib, tiap baris maks 80 |
 | `referenceNumber` | wajib, maks 20 |
 | `containerCount` | integer 1 sampai 99 |
-| `containerSize` | `20`, `40`, `45`, atau teks bebas maks 6 |
+| `containerSize` | `20`, `40`, `45`, `LCL`, teks bebas maks 6, atau kosong (rekapan kontainer terpisah) |
 | `commodity` | maks 3 baris, tiap baris maks 100 |
 | `containerSealNumber` | maks 3 baris, tiap baris maks 100 |
 | `shipper`, `consignee` | maks 100 |

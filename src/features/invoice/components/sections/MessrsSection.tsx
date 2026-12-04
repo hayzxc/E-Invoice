@@ -67,14 +67,7 @@ export function MessrsSection({
   };
 
   return (
-    <SectionCard
-      title="2. Kepada (Messrs)"
-      headerRight={
-        <span className="text-[12px] text-(--muted) tabular-nums">
-          Memori: {memoryEntries.length} penerima
-        </span>
-      }
-    >
+    <SectionCard title="2. Kepada (Messrs)">
       <div
         ref={containerRef}
         className="relative"

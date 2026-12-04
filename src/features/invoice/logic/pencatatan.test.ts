@@ -6,6 +6,7 @@ import {
   computePencatatanTotals,
   extractContainerSummary,
   extractCustomerShortName,
+  resolveRevisedLedgerColumns,
   suggestKetFromLines,
 } from './pencatatan';
 import type { InvoiceDraft } from '../types';
@@ -130,6 +131,54 @@ describe('pencatatan helpers', () => {
     expect(totals.grandTotal).toBe(2_398_000);
     expect(totals.ppnAmount).toBe(242_000);
     expect(totals.pphAmount).toBe(44_000);
+  });
+});
+
+describe('resolveRevisedLedgerColumns', () => {
+  const original = makeDraft();
+  const stored = {
+    invoiceNumber: '26120007',
+    customerName: 'SJP',
+    ket: 'F,B.DEPO',
+    payload: original,
+  };
+  const phytoOnly = makeDraft({
+    messrs: ['MIP LOG', 'SURABAYA'],
+    lines: original.lines.slice(0, 1).map((line) => ({ ...line, description: 'Phytosanitary' })),
+  });
+
+  it('always keeps the stored invoice number, even when the draft carries another one', () => {
+    const revised = makeDraft({ invoiceNumber: '26120001' });
+    expect(resolveRevisedLedgerColumns(stored, revised, {}).invoiceNumber).toBe('26120007');
+  });
+
+  it('keeps the stored number when the revision switches PPN to Non-PPN', () => {
+    const revised = makeDraft({ ppnEnabled: false });
+    expect(resolveRevisedLedgerColumns(stored, revised, {}).invoiceNumber).toBe('26120007');
+  });
+
+  it('follows the revised draft while customer and KET still hold their automatic values', () => {
+    expect(resolveRevisedLedgerColumns(stored, phytoOnly, {})).toMatchObject({
+      customerName: 'MIP LOG',
+      ket: 'PHY',
+    });
+  });
+
+  it('keeps a customer and KET that an admin edited in Pencatatan', () => {
+    const edited = { ...stored, customerName: 'SJP GROUP', ket: 'F,NOTA' };
+    expect(resolveRevisedLedgerColumns(edited, phytoOnly, {})).toMatchObject({
+      customerName: 'SJP GROUP',
+      ket: 'F,NOTA',
+    });
+  });
+
+  it('keeps a KET an admin deliberately cleared', () => {
+    const cleared = { ...stored, ket: '' };
+    expect(resolveRevisedLedgerColumns(cleared, phytoOnly, {}).ket).toBe('');
+  });
+
+  it('uses a KET sent with the revision over everything else', () => {
+    expect(resolveRevisedLedgerColumns(stored, phytoOnly, { ket: 'MANUAL' }).ket).toBe('MANUAL');
   });
 });
 
