@@ -25,10 +25,10 @@ const inputClass =
   'peer block w-full rounded-none border-0 border-b-2 border-white/60 bg-transparent pt-6 pb-2.5 pl-10 text-[16px] text-white caret-white transition-colors duration-200 placeholder:text-transparent hover:border-white/80 focus:border-white focus:outline-none aria-invalid:border-[#ffb4a8] autofill:[-webkit-text-fill-color:#fff] autofill:[transition:background-color_600000s_0s,color_600000s_0s]';
 
 // Floats with translate + scale only (GPU-composited) instead of animating top/font-size, which
-// re-lays out text every frame and stutters. Kept under reduced motion: it is a 22px nudge, not
-// the kind of large movement that setting guards against.
+// re-lays out text every frame and stutters. motion-keep exempts it from the global reduced-motion
+// reset in globals.css: it is a 22px nudge, not the kind of large movement that setting guards against.
 const floatingLabelClass =
-  'pointer-events-none absolute top-6 left-10 origin-left text-[16px] leading-6 font-medium tracking-wide text-white/85 -translate-y-[22px] scale-75 transition-[translate,scale,color] duration-200 ease-out peer-placeholder-shown:translate-y-0 peer-placeholder-shown:scale-100 peer-placeholder-shown:text-white/90 peer-focus:-translate-y-[22px] peer-focus:scale-75 peer-focus:text-white';
+  'motion-keep pointer-events-none absolute top-6 left-10 origin-left text-[16px] leading-6 font-medium tracking-wide text-white/85 -translate-y-[22px] scale-75 transition-[translate,scale,color] duration-200 ease-out peer-placeholder-shown:translate-y-0 peer-placeholder-shown:scale-100 peer-placeholder-shown:text-white/90 peer-focus:-translate-y-[22px] peer-focus:scale-75 peer-focus:text-white';
 
 const fieldIconClass =
   'pointer-events-none absolute bottom-3 left-0.5 h-[22px] w-[22px] text-white';
@@ -192,7 +192,7 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
         {submitting ? (
           <>
             <Loader2
-              // Spins even under reduced motion: a frozen spinner reads as a hung page.
+              // Spins even under reduced motion (globals.css exempts .animate-spin).
               className="h-4 w-4 animate-spin"
               aria-hidden="true"
             />
