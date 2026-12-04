@@ -12,5 +12,11 @@ tsconfig.tsbuildinfo
 CLAUDE_*.md
 .superpowers/
 
+# Internal project documents: kept locally, not published
+.docs/
+.rules/
+docs/superpowers/
+IMPLEMENTATION_PLAN.md
+
 .vercel
 .env*
