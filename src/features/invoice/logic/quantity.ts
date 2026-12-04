@@ -20,7 +20,7 @@ export function sanitizeQuantityText(raw: string): string {
 export function parseQuantityInput(text: string): number | null {
   const parts = text.trim().split(',');
   if (parts.length > 2) return null;
-  const integerDigits = parts[0].replace(/\./g, '');
+  const integerDigits = (parts[0] ?? '').replace(/\./g, '');
   const fractionDigits = parts[1] ?? '';
   if (!/^\d*$/.test(integerDigits) || !/^\d*$/.test(fractionDigits)) {
     return null;
