@@ -254,3 +254,41 @@ describe('buildInvoiceView omits empty fields', () => {
     expect(view.bank.rows).toEqual([]);
   });
 });
+
+describe('buildInvoiceView bulk quantity text', () => {
+  const settings = createDefaultSettings();
+  const baseLine = ALPHA_AGRO_SAMPLE.lines[0];
+  if (!baseLine) {
+    throw new Error('Sample line missing');
+  }
+
+  const bulkLine = (quantity: number) => ({
+    ...baseLine,
+    id: 'bulk',
+    description: 'Muat di Tilamuta',
+    showQty: true,
+    quantity,
+    unitLabel: '',
+    unitPrice: 10_000,
+  });
+
+  const bulkRow = (quantity: number) => {
+    const view = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, lines: [...ALPHA_AGRO_SAMPLE.lines, bulkLine(quantity)] },
+      settings,
+    );
+    return view.feeRows.find((row) => row.description === 'Muat di Tilamuta');
+  };
+
+  it('prints a decimal bulk quantity with a dot and no unit label', () => {
+    expect(bulkRow(3981.5)).toMatchObject({
+      qtyText: '3981.5',
+      unitLabel: '',
+      amountText: '39.815.000',
+    });
+  });
+
+  it('prints a fractional quantity below one', () => {
+    expect(bulkRow(0.25)).toMatchObject({ qtyText: '0.25' });
+  });
+});

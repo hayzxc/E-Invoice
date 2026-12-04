@@ -15,6 +15,7 @@ import {
 } from './codes';
 import { formatLongDate, formatShortDate } from './dates';
 import { formatAccountingNumber, formatAccountingParentheses } from './formatRupiah';
+import { formatQuantityText } from './quantity';
 import { terbilangRupiah } from './terbilang';
 import { computeTotals } from './totals';
 
@@ -179,7 +180,7 @@ export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): In
         kind: 'line',
         description: '',
         qtyPrefix: '@',
-        qtyText: String(line.quantity),
+        qtyText: formatQuantityText(line.quantity),
         unitLabel: line.unitLabel.trim(),
         priceText: formatAccountingNumber(line.unitPrice),
         amountText: formatAccountingNumber(amount),
@@ -190,7 +191,7 @@ export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): In
     target.push({
       kind: 'line',
       description: desc,
-      qtyText: line.showQty ? String(line.quantity) : '',
+      qtyText: line.showQty ? formatQuantityText(line.quantity) : '',
       unitLabel: line.showQty ? line.unitLabel.trim() : '',
       priceText: formatAccountingNumber(line.unitPrice),
       amountText: formatAccountingNumber(amount),

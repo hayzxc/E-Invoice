@@ -8,6 +8,7 @@ import { ensurePdfFontsRegistered } from './fonts';
 ensurePdfFontsRegistered();
 
 const ROW_UNIT_PT = 15;
+const QTY_COLUMN_F_MAX_CHARS = 3;
 
 const styles = StyleSheet.create({
   page: {
@@ -34,6 +35,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     width: '100%',
+  },
+  descriptionWithQty: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingRight: 2,
   },
   totalOuterBox: {
     borderTopWidth: 0.75,
@@ -190,6 +196,13 @@ export function InvoiceDocument({
                   <Text style={{ fontSize: 11, textAlign: 'right', paddingRight: 6 }}>
                     {`${fee.qtyPrefix} ${fee.qtyText}`}
                   </Text>
+                </Cell>
+              ) : fee.qtyText.length > QTY_COLUMN_F_MAX_CHARS ? (
+                <Cell from="E" to="F">
+                  <View style={styles.descriptionWithQty}>
+                    <Text style={{ fontSize: 11 }}>{fee.description}</Text>
+                    <Text style={{ fontSize: 11 }}>{fee.qtyText}</Text>
+                  </View>
                 </Cell>
               ) : (
                 <>
