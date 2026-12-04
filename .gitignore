@@ -8,9 +8,9 @@ next-env.d.ts
 src/generated
 tsconfig.tsbuildinfo
 .claude/
-CLAUDE_AUTH_AND_API_PROTECTION.md
-CLAUDE_PROBLEM_A_IMPROVEMENTS.md
-CLAUDE_FEATURE_IMPROVEMENTS_V2.md
+# Local AI agent notes and scratch workspaces
+CLAUDE_*.md
+.superpowers/
 
 .vercel
 .env*
