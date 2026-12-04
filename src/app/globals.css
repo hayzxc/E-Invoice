@@ -32,8 +32,11 @@
   }
 }
 
+/* Windows "Animation effects: Off" turns this on, so it covers many everyday users.
+   Exempt: loading spinners (a frozen spinner reads as a hung page) and small motion that is
+   part of how a control works, opted in with .motion-keep. */
 @media (prefers-reduced-motion: reduce) {
-  *,
+  *:not(.animate-spin, .motion-keep),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
