@@ -35,6 +35,20 @@ describe('invoiceSchema', () => {
     expect(result.success).toBe(true);
   });
 
+  it('accepts an empty containerSize for shippers whose containers are recapped separately', () => {
+    const result = invoiceSchema.safeParse({
+      ...ALPHA_AGRO_SAMPLE,
+      containerSize: '',
+      extraContainers: [],
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('still limits a filled containerSize to 6 characters', () => {
+    const result = invoiceSchema.safeParse({ ...ALPHA_AGRO_SAMPLE, containerSize: '40HCXXX' });
+    expect(result.success).toBe(false);
+  });
+
   it('rejects empty invoiceNumber and invalid dates', () => {
     const result = invoiceSchema.safeParse({
       ...ALPHA_AGRO_SAMPLE,

@@ -78,11 +78,8 @@ const invoiceDraftObjectSchema = z.object({
     .int('Jumlah kontainer harus berupa angka bulat')
     .min(1, 'Jumlah kontainer minimal 1')
     .max(99, 'Jumlah kontainer maksimal 99'),
-  containerSize: z
-    .string()
-    .trim()
-    .min(1, 'Ukuran kontainer wajib diisi')
-    .max(6, 'Ukuran kontainer maksimal 6 karakter'),
+  // Empty is allowed: some shippers keep a separate container recap, so no consignment is printed.
+  containerSize: z.string().trim().max(6, 'Ukuran kontainer maksimal 6 karakter'),
   extraContainers: z
     .array(
       z.object({

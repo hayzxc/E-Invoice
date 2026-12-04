@@ -10,6 +10,7 @@ import {
   bigIntToSafeNumber,
   buildPencatatanRow,
   extractCustomerShortName,
+  resolveRevisedLedgerColumns,
   suggestKetFromLines,
   type PencatatanPage,
   type PencatatanRow,
@@ -38,7 +39,7 @@ export type CreatedInvoice = {
 export type ReviseInvoiceResult =
   | { ok: true; row: PencatatanRow; version: number }
   | NotFound
-  | { ok: false; code: 'VERSION_CONFLICT' | 'INVOICE_NUMBER_TAKEN' };
+  | { ok: false; code: 'VERSION_CONFLICT' };
 
 export type InvoiceForRevision = {
   id: string;
@@ -208,21 +209,38 @@ async function allocateAndCreate(
   }
 }
 
-/** Applies a full-draft revision only if nobody else revised the invoice since `expectedVersion`. */
+/**
+ * Applies a full-draft revision only if nobody else revised the invoice since `expectedVersion`.
+ * The invoice keeps its stored number, also when the revision switches PPN / Non-PPN.
+ */
 export async function reviseInvoice(
   db: PrismaClient,
   id: string,
   input: ReviseInvoiceRequest,
   actorUsername: string,
 ): Promise<ReviseInvoiceResult> {
-  const { draft } = input;
+  const stored = await db.invoice.findUnique({ where: { id } });
+  if (!stored) {
+    return { ok: false, code: 'NOT_FOUND' };
+  }
+  if (stored.version !== input.expectedVersion) {
+    return { ok: false, code: 'VERSION_CONFLICT' };
+  }
+
+  const columns = resolveRevisedLedgerColumns(
+    { ...stored, payload: readPayload(stored) },
+    input.draft,
+    { ket: input.ket },
+  );
+  const draft: InvoiceDraft = { ...input.draft, invoiceNumber: columns.invoiceNumber };
   try {
+    // The version in the filter still guards against a revision committed after the read above.
     const updated = await db.invoice.update({
       where: { id, version: input.expectedVersion },
       data: {
         ...draftColumns(draft),
-        customerName: extractCustomerShortName(draft.messrs) || undefined,
-        ket: input.ket ?? (suggestKetFromLines(draft.lines, draft.containerSize) || undefined),
+        customerName: columns.customerName,
+        ket: columns.ket,
         tbk: input.tbk,
         isRevised: true,
         version: { increment: 1 },
@@ -232,9 +250,6 @@ export async function reviseInvoice(
     await rememberFieldValues(db, draft);
     return { ok: true, row: toRow(updated), version: updated.version };
   } catch (error) {
-    if (isPrismaError(error, 'P2002')) {
-      return { ok: false, code: 'INVOICE_NUMBER_TAKEN' };
-    }
     if (isPrismaError(error, 'P2025')) {
       const exists = await db.invoice.findUnique({ where: { id }, select: { id: true } });
       return { ok: false, code: exists ? 'VERSION_CONFLICT' : 'NOT_FOUND' };

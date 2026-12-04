@@ -1,13 +1,32 @@
 import {
-  DEFAULT_BANK,
+  BANK_PRESETS,
   DEFAULT_INVOICE_PLACE,
   DEFAULT_LETTERHEAD_UNITS,
   DEFAULT_PPH_RATE_BPS,
   DEFAULT_PPN_RATE_BPS,
   DEFAULT_PREPARER_INITIALS,
+  NON_PPN_DEFAULT_BANK,
+  PPN_DEFAULT_BANK,
 } from './constants';
 import { DEFAULT_PRESETS, PALLETS_PRESETS } from './presets';
-import type { AppSettings, InvoiceDraft } from './types';
+import type { AppSettings, BankInfo, InvoiceDraft } from './types';
+
+function isSameBank(a: BankInfo, b: BankInfo): boolean {
+  return (
+    a.bankName.trim() === b.bankName.trim() &&
+    a.accountName.trim() === b.accountName.trim() &&
+    a.accountNumber.trim() === b.accountNumber.trim()
+  );
+}
+
+export function defaultBankForTax(ppnEnabled: boolean): BankInfo {
+  return ppnEnabled ? { ...PPN_DEFAULT_BANK } : { ...NON_PPN_DEFAULT_BANK };
+}
+
+export function resolveBankOnTaxChange(currentBank: BankInfo, nextPpnEnabled: boolean): BankInfo {
+  const isPreset = BANK_PRESETS.some((preset) => isSameBank(currentBank, preset));
+  return isPreset ? defaultBankForTax(nextPpnEnabled) : currentBank;
+}
 
 export function getLocalTodayIso(): string {
   const now = new Date();
@@ -19,7 +38,7 @@ export function getLocalTodayIso(): string {
 
 export function createDefaultSettings(): AppSettings {
   return {
-    defaultBank: { ...DEFAULT_BANK },
+    defaultBank: { ...NON_PPN_DEFAULT_BANK },
     defaultPreparerInitials: DEFAULT_PREPARER_INITIALS,
     ppnRateBps: DEFAULT_PPN_RATE_BPS,
     pphRateBps: DEFAULT_PPH_RATE_BPS,
@@ -107,5 +126,6 @@ export function createEmptyPalletsDraft(
     ppnEnabled: true,
     pphEnabled: true,
     pphRateBps: settings.pphRateBps ?? DEFAULT_PPH_RATE_BPS,
+    bank: { ...PPN_DEFAULT_BANK },
   };
 }
