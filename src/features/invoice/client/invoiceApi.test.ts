@@ -6,6 +6,7 @@ import {
   fetchNextInvoiceNumber,
   loadInvoiceForRevision,
   saveInvoice,
+  updateInvoicePaymentStatus,
 } from './invoiceApi';
 
 function jsonResponse(body: unknown, status = 200) {
@@ -278,6 +279,89 @@ describe('loadInvoiceForRevision', () => {
   it('reports an expired login session', async () => {
     expect(await loadInvoiceForRevision('x', fakeFetch(jsonResponse({}, 401)))).toEqual({
       status: 'unauthenticated',
+    });
+  });
+});
+
+describe('updateInvoicePaymentStatus', () => {
+  const partial = {
+    paymentStatus: 'PARTIAL',
+    partialPaidAt: '2026-12-01',
+    paymentVersion: 2,
+  } as const;
+  const partialState = {
+    paymentStatus: 'PARTIAL',
+    partialPaidAt: '2026-12-01',
+    paidAt: null,
+    paymentVersion: 3,
+  } as const;
+
+  it('PATCHes the status endpoint and returns the new payment state', async () => {
+    const fetchFn = fakeFetch(jsonResponse({ id: 'inv/1', payment: partialState }));
+
+    const outcome = await updateInvoicePaymentStatus('inv/1', partial, fetchFn);
+
+    expect(outcome).toEqual({ status: 'updated', payment: partialState });
+    const [url, init] = fetchFn.mock.calls[0] ?? [];
+    expect(url).toBe('/api/invoices/inv%2F1/status');
+    expect(init?.method).toBe('PATCH');
+    expect(JSON.parse(String(init?.body))).toEqual(partial);
+  });
+
+  it('reports a version conflict on 409', async () => {
+    const fetchFn = fakeFetch(
+      jsonResponse({ code: 'PAYMENT_VERSION_CONFLICT', error: 'Bentrok' }, 409),
+    );
+    expect(await updateInvoicePaymentStatus('inv-1', partial, fetchFn)).toEqual({
+      status: 'conflict',
+    });
+  });
+
+  it('reports not_found on 404', async () => {
+    const fetchFn = fakeFetch(jsonResponse({ error: 'Invoice tidak ditemukan.' }, 404));
+    expect(await updateInvoicePaymentStatus('inv-1', partial, fetchFn)).toEqual({
+      status: 'not_found',
+    });
+  });
+
+  it('passes the server validation message through on 400', async () => {
+    const fetchFn = fakeFetch(jsonResponse({ error: 'Status pembayaran tidak valid.' }, 400));
+    expect(await updateInvoicePaymentStatus('inv-1', partial, fetchFn)).toEqual({
+      status: 'invalid',
+      message: 'Status pembayaran tidak valid.',
+    });
+  });
+
+  it('falls back to a default message for a 400 without a body', async () => {
+    const fetchFn = fakeFetch(new Response('', { status: 400 }));
+    expect(await updateInvoicePaymentStatus('inv-1', partial, fetchFn)).toEqual({
+      status: 'invalid',
+      message: 'Status pembayaran tidak valid.',
+    });
+  });
+
+  it('reports unauthenticated on 401', async () => {
+    const fetchFn = fakeFetch(jsonResponse({ error: 'Sesi berakhir' }, 401));
+    expect(await updateInvoicePaymentStatus('inv-1', partial, fetchFn)).toEqual({
+      status: 'unauthenticated',
+    });
+  });
+
+  it('reports failed on a server error or network error', async () => {
+    expect(
+      await updateInvoicePaymentStatus('inv-1', partial, fakeFetch(jsonResponse({}, 503))),
+    ).toEqual({ status: 'failed' });
+    expect(
+      await updateInvoicePaymentStatus('inv-1', partial, fakeFetch(new TypeError('offline'))),
+    ).toEqual({ status: 'failed' });
+  });
+
+  it('reports failed when a 200 body does not match the contract', async () => {
+    const fetchFn = fakeFetch(
+      jsonResponse({ id: 'x', payment: { paymentStatus: 'PAID', paidAt: null } }),
+    );
+    expect(await updateInvoicePaymentStatus('inv-1', partial, fetchFn)).toEqual({
+      status: 'failed',
     });
   });
 });

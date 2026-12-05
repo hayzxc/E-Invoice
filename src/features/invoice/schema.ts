@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MemoryFieldType } from '@/generated/prisma/enums';
+import { MemoryFieldType, PaymentStatus } from '@/generated/prisma/enums';
 import { MONEY_LIMIT } from './constants';
 import { isValidIsoDate } from './logic/dates';
 import { computeTotals } from './logic/totals';
@@ -215,6 +215,87 @@ export const patchInvoiceMetadataSchema = z.object({
   tbk: ledgerNoteFields.tbk.optional(),
 });
 
+export const paymentStatusSchema = z.nativeEnum(PaymentStatus);
+
+export const paymentStatusFilterSchema = z.union([z.literal('ALL'), paymentStatusSchema]);
+
+const EARLIEST_PAYMENT_DATE = '2000-01-01';
+
+/** Today's UTC date plus one day: admins in WIB are a calendar day ahead of UTC until 07:00. */
+function latestPaymentDate(): string {
+  return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+// Exact YYYY-MM-DD: isValidIsoDate alone would accept surrounding whitespace.
+const strictIsoDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal harus YYYY-MM-DD')
+  .refine(isValidIsoDate, { message: 'Tanggal tidak valid' });
+
+const partialPaidAtInputSchema = strictIsoDateSchema
+  .refine((date) => date >= EARLIEST_PAYMENT_DATE, {
+    message: 'Tanggal bayar masuk terlalu lampau',
+  })
+  .refine((date) => date <= latestPaymentDate(), {
+    message: 'Tanggal bayar masuk tidak boleh di masa depan',
+  });
+
+const paymentVersionSchema = z.number().int().min(0);
+
+export const updatePaymentStatusRequestSchema = z.discriminatedUnion('paymentStatus', [
+  z.object({
+    paymentStatus: z.literal(PaymentStatus.UNPAID),
+    paymentVersion: paymentVersionSchema,
+  }),
+  z.object({
+    paymentStatus: z.literal(PaymentStatus.PARTIAL),
+    partialPaidAt: partialPaidAtInputSchema,
+    paymentVersion: paymentVersionSchema,
+  }),
+  z.object({ paymentStatus: z.literal(PaymentStatus.PAID), paymentVersion: paymentVersionSchema }),
+  z.object({
+    paymentStatus: z.literal(PaymentStatus.OVERDUE),
+    paymentVersion: paymentVersionSchema,
+  }),
+]);
+
+/**
+ * Payment columns of one invoice as the API sends them. Each branch mirrors the CHECK constraint
+ * "Invoice_payment_columns_check": UNPAID has no dates, PARTIAL always has its payment date,
+ * PAID always has paidAt, and PAID / OVERDUE keep the date of an earlier partial payment.
+ */
+export const paymentStateSchema = z.discriminatedUnion('paymentStatus', [
+  z.object({
+    paymentStatus: z.literal(PaymentStatus.UNPAID),
+    partialPaidAt: z.null(),
+    paidAt: z.null(),
+    paymentVersion: paymentVersionSchema,
+  }),
+  z.object({
+    paymentStatus: z.literal(PaymentStatus.PARTIAL),
+    partialPaidAt: strictIsoDateSchema,
+    paidAt: z.null(),
+    paymentVersion: paymentVersionSchema,
+  }),
+  z.object({
+    paymentStatus: z.literal(PaymentStatus.OVERDUE),
+    partialPaidAt: strictIsoDateSchema.nullable(),
+    paidAt: z.null(),
+    paymentVersion: paymentVersionSchema,
+  }),
+  z.object({
+    paymentStatus: z.literal(PaymentStatus.PAID),
+    partialPaidAt: strictIsoDateSchema.nullable(),
+    paidAt: z.string().datetime(),
+    paymentVersion: paymentVersionSchema,
+  }),
+]);
+
+export const paymentStatusUpdateResponseSchema = z.object({
+  id: z.string(),
+  payment: paymentStateSchema,
+});
+
 export const MAX_INVOICE_PAGE_SIZE = 100;
 
 export const listInvoicesQuerySchema = z.object({
@@ -223,6 +304,7 @@ export const listInvoicesQuerySchema = z.object({
     .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Format bulan harus YYYY-MM')
     .optional(),
   ppn: z.enum(['all', 'ppn', 'non-ppn']).default('all'),
+  status: paymentStatusFilterSchema.default('ALL'),
   q: z.string().trim().max(80).default(''),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(MAX_INVOICE_PAGE_SIZE).default(50),
@@ -251,6 +333,9 @@ export type CreateInvoiceRequest = z.infer<typeof createInvoiceRequestSchema>;
 export type ReviseInvoiceRequest = z.infer<typeof reviseInvoiceRequestSchema>;
 export type PatchInvoiceMetadata = z.infer<typeof patchInvoiceMetadataSchema>;
 export type ListInvoicesQuery = z.infer<typeof listInvoicesQuerySchema>;
+export type PaymentStatusFilter = z.infer<typeof paymentStatusFilterSchema>;
+export type UpdatePaymentStatusRequest = z.infer<typeof updatePaymentStatusRequestSchema>;
+export type PaymentState = z.infer<typeof paymentStateSchema>;
 export type FieldMemoryQuery = z.infer<typeof fieldMemoryQuerySchema>;
 export type FieldMemoryEntry = z.infer<typeof fieldMemoryEntrySchema>;
 

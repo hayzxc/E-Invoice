@@ -24,6 +24,7 @@ import type {
 } from '../schema';
 import type { InvoiceDraft } from '../types';
 import { recordFieldMemoriesFromDraft } from './fieldMemoryService';
+import { toPaymentState } from './paymentStatusService';
 
 const MAX_CREATE_ATTEMPTS = 3;
 
@@ -77,6 +78,7 @@ function toRow(invoice: Invoice): PencatatanRow {
     isRevised: invoice.isRevised,
     version: invoice.version,
     payload: readPayload(invoice),
+    payment: toPaymentState(invoice),
   });
 }
 
@@ -311,9 +313,13 @@ export async function deleteInvoice(
 }
 
 export function buildInvoiceWhere(
-  query: Pick<ListInvoicesQuery, 'month' | 'ppn' | 'q'>,
+  query: Pick<ListInvoicesQuery, 'month' | 'ppn' | 'q' | 'status'>,
 ): Prisma.InvoiceWhereInput {
   const where: Prisma.InvoiceWhereInput = {};
+
+  if (query.status !== 'ALL') {
+    where.paymentStatus = query.status;
+  }
 
   if (query.ppn !== 'all') {
     where.ppnEnabled = query.ppn === 'ppn';

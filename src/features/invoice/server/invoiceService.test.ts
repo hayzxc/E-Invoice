@@ -17,11 +17,11 @@ import {
 
 describe('buildInvoiceWhere', () => {
   it('returns an empty filter for the default query', () => {
-    expect(buildInvoiceWhere({ ppn: 'all', q: '' })).toEqual({});
+    expect(buildInvoiceWhere({ ppn: 'all', status: 'ALL', q: '' })).toEqual({});
   });
 
   it('filters one calendar month with a half-open UTC date range', () => {
-    expect(buildInvoiceWhere({ month: '2026-12', ppn: 'all', q: '' })).toEqual({
+    expect(buildInvoiceWhere({ month: '2026-12', ppn: 'all', status: 'ALL', q: '' })).toEqual({
       invoiceDate: {
         gte: new Date('2026-12-01T00:00:00.000Z'),
         lt: new Date('2027-01-01T00:00:00.000Z'),
@@ -30,18 +30,27 @@ describe('buildInvoiceWhere', () => {
   });
 
   it('maps the tax filter to ppnEnabled', () => {
-    expect(buildInvoiceWhere({ ppn: 'ppn', q: '' })).toEqual({ ppnEnabled: true });
-    expect(buildInvoiceWhere({ ppn: 'non-ppn', q: '' })).toEqual({ ppnEnabled: false });
+    expect(buildInvoiceWhere({ ppn: 'ppn', status: 'ALL', q: '' })).toEqual({ ppnEnabled: true });
+    expect(buildInvoiceWhere({ ppn: 'non-ppn', status: 'ALL', q: '' })).toEqual({
+      ppnEnabled: false,
+    });
   });
 
   it('searches invoice number, reference number, and customer', () => {
-    expect(buildInvoiceWhere({ ppn: 'all', q: 'SJP' })).toEqual({
+    expect(buildInvoiceWhere({ ppn: 'all', status: 'ALL', q: 'SJP' })).toEqual({
       OR: [
         { invoiceNumber: { startsWith: 'SJP' } },
         { referenceNumber: { startsWith: 'SJP' } },
         { customerName: { contains: 'SJP', mode: 'insensitive' } },
       ],
     });
+  });
+
+  it('filters by payment status unless ALL', () => {
+    expect(buildInvoiceWhere({ ppn: 'all', q: '', status: 'PARTIAL' })).toEqual({
+      paymentStatus: 'PARTIAL',
+    });
+    expect(buildInvoiceWhere({ ppn: 'all', q: '', status: 'ALL' })).toEqual({});
   });
 });
 
@@ -365,7 +374,13 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
         await create({ draft: draft() });
       }
 
-      const page = await listInvoicesPaginated(db, { ppn: 'all', q: '', page: 3, pageSize: 2 });
+      const page = await listInvoicesPaginated(db, {
+        ppn: 'all',
+        status: 'ALL',
+        q: '',
+        page: 3,
+        pageSize: 2,
+      });
 
       expect(page.rows.map((r) => r.invoiceNo)).toEqual(['26125005']);
       expect(page.pagination).toEqual({ page: 3, pageSize: 2, totalCount: 5, totalPages: 3 });
@@ -376,6 +391,7 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
     it('reports a single empty page when nothing matches', async () => {
       const page = await listInvoicesPaginated(db, {
         ppn: 'all',
+        status: 'ALL',
         q: 'nothing',
         page: 1,
         pageSize: 50,
