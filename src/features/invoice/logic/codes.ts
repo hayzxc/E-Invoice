@@ -83,7 +83,7 @@ export function formatPpnRateLabel(rateBps: number): string {
 }
 
 export function formatPphRateLabel(rateBps: number): string {
-  return formatTaxRateLabel('PPH 23', rateBps);
+  return formatTaxRateLabel('PPH 22', rateBps);
 }
 
 function formatTaxRateLabel(prefix: string, rateBps: number): string {
