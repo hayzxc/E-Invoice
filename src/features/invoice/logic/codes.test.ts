@@ -51,9 +51,9 @@ describe('codes & string formatting (Section 10.3)', () => {
     expect(buildCertificateText(['0100839', '0058357'], '', 'en')).toBe('0100839, 0058357');
   });
 
-  it('formats PPN and PPh 23 rate labels', () => {
+  it('formats PPN and PPh 22 rate labels', () => {
     expect(formatPpnRateLabel(1100)).toBe('PPN 11%');
     expect(formatPpnRateLabel(1150)).toBe('PPN 11,5%');
-    expect(formatPphRateLabel(200)).toBe('PPH 23 2%');
+    expect(formatPphRateLabel(200)).toBe('PPH 22 2%');
   });
 });

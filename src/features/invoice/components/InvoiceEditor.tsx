@@ -696,7 +696,7 @@ export function InvoiceEditor({
                       onClick={() => requestSample('pallets')}
                       className="flex w-full items-center px-3 py-2 text-left text-[13px] text-[var(--text)] hover:bg-[var(--bg)] focus:bg-[var(--bg)] focus:outline-none"
                     >
-                      Indokom Citra (Pallet Kayu, PPh 23 2% + PPN)
+                      Indokom Citra (Pallet Kayu, PPh 22 2% + PPN)
                     </button>
                   ) : (
                     <>
