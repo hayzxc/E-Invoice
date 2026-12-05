@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   ChevronLeft,
   ChevronRight,
@@ -18,18 +19,30 @@ import {
 import { SessionExpiredNotice } from '@/features/auth/components/SessionExpiredNotice';
 import { AppHeader } from './AppHeader';
 import { ConfirmDialog } from './ConfirmDialog';
+import { PaymentStatusControl } from './PaymentStatusControl';
+import { updateInvoicePaymentStatus } from '../client/invoiceApi';
+import {
+  parseLedgerUrlState,
+  serializeLedgerUrlState,
+  type LedgerUrlState,
+} from '../logic/ledgerUrlState';
 import {
   collectDynamicFeeColumns,
   computePencatatanTotals,
   type PencatatanPage,
   type PencatatanRow,
 } from '../logic/pencatatan';
-import { MAX_INVOICE_PAGE_SIZE } from '../schema';
-
-type TaxFilter = 'all' | 'ppn' | 'non-ppn';
-type LedgerFilters = { month: string; taxFilter: TaxFilter; query: string };
+import {
+  PAYMENT_STATUS_FILTER_OPTIONS,
+  PAYMENT_STATUS_LABELS,
+  keepNewerPayment,
+  ledgerBodyState,
+} from '../logic/paymentStatus';
+import { MAX_INVOICE_PAGE_SIZE, type UpdatePaymentStatusRequest } from '../schema';
 
 const PAGE_SIZE = 50;
+const SEARCH_DEBOUNCE_MS = 300;
+const MAX_SEARCH_LENGTH = 80;
 const MAX_EXPORT_ROWS = 500;
 
 const EMPTY_LEDGER: PencatatanPage = {
@@ -49,15 +62,16 @@ function hasPphColumn(rows: PencatatanRow[]): boolean {
 class SessionExpiredError extends Error {}
 
 async function fetchLedgerPage(
-  filters: LedgerFilters,
+  filters: LedgerUrlState,
   page: number,
   pageSize: number,
   signal?: AbortSignal,
 ): Promise<PencatatanPage> {
   const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
   if (filters.month) params.set('month', filters.month);
-  if (filters.taxFilter !== 'all') params.set('ppn', filters.taxFilter);
-  if (filters.query.trim()) params.set('q', filters.query.trim());
+  if (filters.ppn !== 'all') params.set('ppn', filters.ppn);
+  if (filters.status !== 'ALL') params.set('status', filters.status);
+  if (filters.q) params.set('q', filters.q);
 
   const res = await fetch(`/api/invoices?${params.toString()}`, { cache: 'no-store', signal });
   if (res.status === 401) {
@@ -216,36 +230,70 @@ function TableSkeleton({ colCount }: { colCount: number }) {
 }
 
 export function PencatatanView({ userDisplayName }: { userDisplayName: string }) {
-  const [month, setMonth] = useState<string>(currentYearMonth);
-  const [taxFilter, setTaxFilter] = useState<TaxFilter>('all');
-  const [query, setQuery] = useState('');
+  // The URL query string is the source of truth for the filters, so a refresh or a shared link
+  // shows the same page. The month default is fixed for the lifetime of the view.
+  const searchParams = useSearchParams();
+  const [defaultMonth] = useState(currentYearMonth);
+  const filters = useMemo(
+    () => parseLedgerUrlState(searchParams, defaultMonth),
+    [searchParams, defaultMonth],
+  );
+  const { month, ppn: taxFilter, status: statusFilter, q: query, page } = filters;
+
+  const [searchInput, setSearchInput] = useState(query);
   const [ledger, setLedger] = useState<PencatatanPage>(EMPTY_LEDGER);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PencatatanRow | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Synchronous twin of savingIds: blocks a second request for a row before React re-renders.
+  const savingRef = useRef(new Set<string>());
+  const latestRequestRef = useRef(0);
+  // Bumping it re-runs the fetch effect, which always uses the filters of the current render: a
+  // reload requested after an await can never fetch with the filters of an older render.
+  const [reloadKey, setReloadKey] = useState(0);
+  const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
-  // Changing any filter returns to page 1 without an extra effect/render pass.
-  const filterKey = `${month}|${taxFilter}|${query.trim()}`;
-  const [pageState, setPageState] = useState({ filterKey, page: 1 });
-  const page = pageState.filterKey === filterKey ? pageState.page : 1;
-  const goToPage = (next: number) => setPageState({ filterKey, page: next });
+  /** The filters in the URL right now, also when called from a closure of an older render. */
+  const readUrlFilters = useCallback(
+    () => parseLedgerUrlState(new URLSearchParams(window.location.search), defaultMonth),
+    [defaultMonth],
+  );
+
+  /**
+   * Writes filters to the URL without a server round trip; Next.js syncs useSearchParams with
+   * history.replaceState. Any change other than the page itself returns to page 1.
+   */
+  const updateFilters = useCallback(
+    (patch: Partial<LedgerUrlState>) => {
+      const next: LedgerUrlState = { ...readUrlFilters(), page: 1, ...patch };
+      window.history.replaceState(null, '', `?${serializeLedgerUrlState(next)}`);
+    },
+    [readUrlFilters],
+  );
+  const goToPage = (next: number) => updateFilters({ page: next });
 
   const rows = ledger.rows;
   const { totalCount, totalPages } = ledger.pagination;
 
   const fetchRows = useCallback(
     async (signal?: AbortSignal) => {
+      // Only the latest request may touch state: an older one (other filters, or a reload that
+      // was overtaken) must not overwrite a newer result.
+      const requestId = ++latestRequestRef.current;
+      const isCurrent = () => requestId === latestRequestRef.current && !signal?.aborted;
       setLoading(true);
       setErrorMsg(null);
       try {
-        setLedger(await fetchLedgerPage({ month, taxFilter, query }, page, PAGE_SIZE, signal));
+        const result = await fetchLedgerPage(filters, filters.page, PAGE_SIZE, signal);
+        if (!isCurrent()) return;
+        setLedger((prev) => ({ ...result, rows: keepNewerPayment(prev.rows, result.rows) }));
         setSessionExpired(false);
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          return;
-        }
+        if (!isCurrent()) return;
         if (err instanceof SessionExpiredError) {
           setSessionExpired(true);
           return;
@@ -253,24 +301,34 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
         setErrorMsg(err instanceof Error ? err.message : 'Gagal terhubung ke server.');
         setLedger(EMPTY_LEDGER);
       } finally {
-        if (!signal?.aborted) {
+        if (isCurrent()) {
           setLoading(false);
         }
       }
     },
-    [month, taxFilter, query, page],
+    [filters],
   );
 
   useEffect(() => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void fetchRows(controller.signal);
-    }, 250);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [fetchRows]);
+    void fetchRows(controller.signal);
+    return () => controller.abort();
+  }, [fetchRows, reloadKey]);
+
+  // Typing settles for SEARCH_DEBOUNCE_MS before the search reaches the URL (and page 1).
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === query) return;
+    const timer = window.setTimeout(() => updateFilters({ q: trimmed }), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, query, updateFilters]);
+
+  // A link to a page past the end (or a page emptied by other admins) jumps to the last page.
+  useEffect(() => {
+    if (!loading && totalCount > 0 && page > totalPages) {
+      updateFilters({ page: totalPages });
+    }
+  }, [loading, totalCount, totalPages, page, updateFilters]);
 
   const feeColumns = useMemo(() => collectDynamicFeeColumns(rows), [rows]);
   const showPpnCol = useMemo(() => hasPpnColumn(rows), [rows]);
@@ -299,6 +357,69 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
     }
   };
 
+  const setRowSaving = (id: string, saving: boolean) => {
+    if (saving) savingRef.current.add(id);
+    else savingRef.current.delete(id);
+    setSavingIds(new Set(savingRef.current));
+  };
+
+  const handleChangePaymentStatus = async (
+    row: PencatatanRow,
+    request: UpdatePaymentStatusRequest,
+  ) => {
+    if (savingRef.current.has(row.id)) return;
+    setRowSaving(row.id, true);
+    setNotice(null);
+    try {
+      const outcome = await updateInvoicePaymentStatus(row.id, request);
+      switch (outcome.status) {
+        case 'updated': {
+          setLedger((prev) => ({
+            ...prev,
+            rows: prev.rows.map((r) => (r.id === row.id ? { ...r, payment: outcome.payment } : r)),
+          }));
+          // A row that no longer matches the status filter is reloaded away so the counts stay
+          // right. The filter is read from the URL now: it may have changed during the request.
+          const currentStatusFilter = readUrlFilters().status;
+          if (
+            currentStatusFilter !== 'ALL' &&
+            outcome.payment.paymentStatus !== currentStatusFilter
+          ) {
+            reload();
+          }
+          break;
+        }
+        case 'conflict':
+          setNotice(
+            `Status invoice ${row.invoiceNo} baru saja diperbarui admin lain. Data terbaru sudah dimuat ulang.`,
+          );
+          reload();
+          break;
+        case 'not_found':
+          setNotice(
+            `Invoice ${row.invoiceNo} sudah dihapus admin lain. Daftar sudah dimuat ulang.`,
+          );
+          reload();
+          break;
+        case 'invalid':
+          setErrorMsg(outcome.message);
+          break;
+        case 'failed':
+          setErrorMsg('Gagal menyimpan status pembayaran. Silakan coba lagi.');
+          break;
+        case 'unauthenticated':
+          setSessionExpired(true);
+          break;
+        default: {
+          const exhaustive: never = outcome;
+          return exhaustive;
+        }
+      }
+    } finally {
+      setRowSaving(row.id, false);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     const id = deleteTarget.id;
@@ -316,7 +437,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
     if (rows.length === 1 && page > 1) {
       goToPage(page - 1);
     } else {
-      void fetchRows();
+      reload();
     }
   };
 
@@ -330,7 +451,6 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
     }
     setExportingPdf(true);
     try {
-      const filters = { month, taxFilter, query };
       const exportRows: PencatatanRow[] = [];
       const exportPages = Math.ceil(totalCount / MAX_INVOICE_PAGE_SIZE);
       for (let exportPage = 1; exportPage <= exportPages; exportPage++) {
@@ -339,7 +459,9 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
       }
 
       const { downloadPencatatanPdf } = await import('../pdf/downloadPencatatanPdf');
-      const taxLabel = taxFilter === 'ppn' ? 'PPN' : taxFilter === 'non-ppn' ? 'Non-PPN' : 'Semua';
+      const taxMode = taxFilter === 'ppn' ? 'PPN' : taxFilter === 'non-ppn' ? 'Non-PPN' : 'Semua';
+      const taxLabel =
+        statusFilter === 'ALL' ? taxMode : `${taxMode} • ${PAYMENT_STATUS_LABELS[statusFilter]}`;
       await downloadPencatatanPdf({
         rows: exportRows,
         feeColumns: collectDynamicFeeColumns(exportRows),
@@ -360,15 +482,15 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
   };
 
   const resetFilters = () => {
-    setMonth('');
-    setTaxFilter('all');
-    setQuery('');
+    setSearchInput('');
+    updateFilters({ month: '', ppn: 'all', status: 'ALL', q: '' });
   };
 
+  const bodyState = ledgerBodyState(loading, rows.length);
   const pageScopeLabel = totalPages > 1 ? ' (halaman ini)' : '';
   const feeColSpan = feeColumns.length + (showPpnCol ? 1 : 0) + (showPphCol ? 1 : 0);
   const totalColCount = 16 + feeColSpan;
-  const hasActiveFilter = Boolean(month || taxFilter !== 'all' || query.trim());
+  const hasActiveFilter = Boolean(month || taxFilter !== 'all' || statusFilter !== 'ALL' || query);
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
@@ -401,7 +523,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void fetchRows()}
+              onClick={reload}
               disabled={loading}
               className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--text)] transition-colors hover:bg-[var(--bg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
             >
@@ -489,7 +611,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                 <button
                   type="button"
                   aria-label="Bulan sebelumnya"
-                  onClick={() => setMonth((prev) => shiftYearMonth(prev, -1))}
+                  onClick={() => updateFilters({ month: shiftYearMonth(month, -1) })}
                   className="inline-flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text)] transition-colors hover:bg-[#e8f4f8] hover:text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -499,13 +621,13 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                   aria-label="Pilih bulan dan tahun"
                   type="month"
                   value={month}
-                  onChange={(e) => setMonth(e.target.value)}
+                  onChange={(e) => updateFilters({ month: e.target.value })}
                   className="h-9 bg-transparent px-2 text-[13px] font-semibold text-[var(--text)] focus:outline-none"
                 />
                 <button
                   type="button"
                   aria-label="Bulan berikutnya"
-                  onClick={() => setMonth((prev) => shiftYearMonth(prev, 1))}
+                  onClick={() => updateFilters({ month: shiftYearMonth(month, 1) })}
                   className="inline-flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--text)] transition-colors hover:bg-[#e8f4f8] hover:text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -516,7 +638,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                 <button
                   type="button"
                   aria-pressed={month === currentYearMonth()}
-                  onClick={() => setMonth(currentYearMonth())}
+                  onClick={() => updateFilters({ month: currentYearMonth() })}
                   className={`h-8 rounded-[6px] px-3 text-[13px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     month === currentYearMonth()
                       ? 'bg-[var(--accent)] text-white shadow-xs'
@@ -528,7 +650,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                 <button
                   type="button"
                   aria-pressed={month === ''}
-                  onClick={() => setMonth('')}
+                  onClick={() => updateFilters({ month: '' })}
                   className={`h-8 rounded-[6px] px-3 text-[13px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     month === ''
                       ? 'bg-[var(--accent)] text-white shadow-xs'
@@ -563,7 +685,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                       key={tab.id}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setTaxFilter(tab.id)}
+                      onClick={() => updateFilters({ ppn: tab.id })}
                       className={`h-8 rounded-[6px] px-3.5 text-[13px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         active
                           ? 'bg-[var(--accent)] text-white shadow-xs'
@@ -571,6 +693,37 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                       }`}
                     >
                       {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Payment Status Filter */}
+            <div className="flex items-center gap-2">
+              <span className="text-[12px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                Status
+              </span>
+              <div
+                role="group"
+                aria-label="Filter status pembayaran"
+                className="inline-flex flex-wrap rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-1"
+              >
+                {PAYMENT_STATUS_FILTER_OPTIONS.map((option) => {
+                  const active = statusFilter === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => updateFilters({ status: option.value })}
+                      className={`h-8 rounded-[6px] px-3 text-[13px] font-semibold whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                        active
+                          ? 'bg-[var(--accent)] text-white shadow-xs'
+                          : 'text-[var(--text)] hover:bg-[#e8f4f8] hover:text-[var(--accent)]'
+                      }`}
+                    >
+                      {option.label}
                     </button>
                   );
                 })}
@@ -586,16 +739,20 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
             <input
               type="search"
               aria-label="Cari nomor invoice, WO, atau nama customer"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              value={searchInput}
+              maxLength={MAX_SEARCH_LENGTH}
+              onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Cari No. Invoice, WO, atau Customer..."
               className="h-10 w-full rounded-[8px] border border-[var(--border)] bg-[var(--bg)] pr-9 pl-9 text-[13px] text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
             />
-            {query ? (
+            {searchInput ? (
               <button
                 type="button"
                 aria-label="Bersihkan pencarian"
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setSearchInput('');
+                  updateFilters({ q: '' });
+                }}
                 className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[var(--muted)] hover:text-[var(--text)]"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -614,6 +771,23 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
               type="button"
               onClick={() => setErrorMsg(null)}
               aria-label="Tutup pesan error"
+              className="rounded p-1 hover:bg-black/5"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+
+        {notice ? (
+          <div
+            role="status"
+            className="mb-3 flex items-center justify-between gap-3 rounded-[8px] border border-amber-300 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-900"
+          >
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Tutup pemberitahuan"
               className="rounded p-1 hover:bg-black/5"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -786,10 +960,15 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                 </tr>
               </thead>
 
-              <tbody>
-                {loading ? (
+              <tbody
+                aria-busy={loading}
+                className={
+                  bodyState === 'rows' && loading ? 'opacity-60 transition-opacity' : undefined
+                }
+              >
+                {bodyState === 'skeleton' ? (
                   <TableSkeleton colCount={totalColCount} />
-                ) : rows.length === 0 ? (
+                ) : bodyState === 'empty' ? (
                   <tr>
                     <td colSpan={totalColCount} className="px-4 py-14 text-center">
                       <div className="mx-auto flex max-w-md flex-col items-center gap-2">
@@ -842,15 +1021,14 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                         <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center tabular-nums whitespace-nowrap">
                           {formatDateCell(row.tanggalPelaksanaan)}
                         </td>
-                        <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center font-semibold text-[var(--text)] tabular-nums whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            <span>{row.invoiceNo}</span>
-                            {row.isRevised ? (
-                              <span className="inline-flex items-center rounded-[3px] border border-red-600 bg-red-600 px-1.5 py-0.5 text-[10px] leading-none font-bold tracking-wide text-white">
-                                REVISI
-                              </span>
-                            ) : null}
-                          </div>
+                        <td className="min-w-[180px] border-r border-b border-[var(--border)] px-3 py-1.5 text-center font-semibold text-[var(--text)] tabular-nums whitespace-nowrap">
+                          <PaymentStatusControl
+                            invoiceNo={row.invoiceNo}
+                            isRevised={row.isRevised}
+                            payment={row.payment}
+                            busy={savingIds.has(row.id)}
+                            onChange={(request) => void handleChangePaymentStatus(row, request)}
+                          />
                         </td>
                         <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center tabular-nums whitespace-nowrap">
                           {formatDateCell(row.invoiceDate)}

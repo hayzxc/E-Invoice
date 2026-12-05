@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPencatatanRow } from '@/features/invoice/logic/pencatatan';
+import { INITIAL_PAYMENT_STATE } from '@/features/invoice/logic/paymentStatus';
 import { ALPHA_AGRO_SAMPLE } from '@/features/invoice/samples';
 import { authenticateSessionToken } from '@/features/auth/server/authService';
 import * as service from '@/features/invoice/server/invoiceService';
@@ -31,6 +32,7 @@ function sampleRow() {
     tbk: '',
     isRevised: false,
     version: 1,
+    payment: INITIAL_PAYMENT_STATE,
     payload: ALPHA_AGRO_SAMPLE,
   });
 }
@@ -64,10 +66,30 @@ describe('GET /api/invoices', () => {
     expect(service.listInvoicesPaginated).toHaveBeenCalledWith(expect.anything(), {
       month: '2026-11',
       ppn: 'ppn',
+      status: 'ALL',
       q: '',
       page: 2,
       pageSize: 10,
     });
+  });
+
+  it('rejects an unknown status filter with 400', async () => {
+    const res = await GET(get('http://localhost/api/invoices?status=LUNAS'));
+
+    expect(res.status).toBe(400);
+    expect(service.listInvoicesPaginated).not.toHaveBeenCalled();
+  });
+
+  it('passes the status filter to the service', async () => {
+    vi.mocked(service.listInvoicesPaginated).mockResolvedValue(emptyPage);
+
+    const res = await GET(get('http://localhost/api/invoices?status=PAID'));
+
+    expect(res.status).toBe(200);
+    expect(service.listInvoicesPaginated).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ status: 'PAID' }),
+    );
   });
 
   it('rejects a page size above the maximum with 400', async () => {

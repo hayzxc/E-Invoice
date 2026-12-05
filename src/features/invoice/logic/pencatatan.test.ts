@@ -10,6 +10,7 @@ import {
   suggestKetFromLines,
 } from './pencatatan';
 import type { InvoiceDraft } from '../types';
+import { INITIAL_PAYMENT_STATE } from './paymentStatus';
 
 function makeDraft(overrides: Partial<InvoiceDraft> = {}): InvoiceDraft {
   return {
@@ -107,6 +108,7 @@ describe('pencatatan helpers', () => {
       tbk: 'Revisi Non Ppn',
       isRevised: true,
       version: 3,
+      payment: INITIAL_PAYMENT_STATE,
       payload: draft,
     });
 

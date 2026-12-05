@@ -167,6 +167,7 @@ describe('listInvoicesQuerySchema', () => {
   it('applies defaults for an empty query string', () => {
     expect(listInvoicesQuerySchema.parse({})).toEqual({
       ppn: 'all',
+      status: 'ALL',
       q: '',
       page: 1,
       pageSize: 50,
@@ -182,7 +183,14 @@ describe('listInvoicesQuerySchema', () => {
         page: '3',
         pageSize: '100',
       }),
-    ).toEqual({ month: '2026-11', ppn: 'non-ppn', q: 'SJP', page: 3, pageSize: 100 });
+    ).toEqual({
+      month: '2026-11',
+      ppn: 'non-ppn',
+      status: 'ALL',
+      q: 'SJP',
+      page: 3,
+      pageSize: 100,
+    });
   });
 
   it('rejects out-of-range paging and malformed filters', () => {

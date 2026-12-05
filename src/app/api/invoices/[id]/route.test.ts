@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPencatatanRow } from '@/features/invoice/logic/pencatatan';
+import { INITIAL_PAYMENT_STATE } from '@/features/invoice/logic/paymentStatus';
 import { ALPHA_AGRO_SAMPLE } from '@/features/invoice/samples';
 import { authenticateSessionToken } from '@/features/auth/server/authService';
 import * as service from '@/features/invoice/server/invoiceService';
@@ -27,6 +28,7 @@ const row = buildPencatatanRow({
   tbk: '',
   isRevised: true,
   version: 2,
+  payment: INITIAL_PAYMENT_STATE,
   payload: ALPHA_AGRO_SAMPLE,
 });
 

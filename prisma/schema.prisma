@@ -24,9 +24,17 @@ model Invoice {
   payload           Json
   createdByUsername String   @default("")
   updatedByUsername String   @default("")
+  // Payment tracking. paymentVersion guards status changes only, so they never conflict with a
+  // content revision (which is guarded by `version`). A CHECK constraint in the migration keeps
+  // the column combination of each status valid (see PaymentState in features/invoice/schema.ts).
+  paymentStatus     PaymentStatus @default(UNPAID)
+  partialPaidAt     DateTime?     @db.Date
+  paidAt            DateTime?
+  paymentVersion    Int           @default(0)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
+  @@index([paymentStatus])
   @@index([referenceNumber(ops: raw("text_pattern_ops"))])
   @@index([invoiceDate])
   @@index([invoiceNumber(ops: raw("text_pattern_ops"))])
@@ -69,6 +77,13 @@ model Session {
 
   @@index([userId])
   @@index([expiresAt])
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  OVERDUE
 }
 
 enum MemoryFieldType {

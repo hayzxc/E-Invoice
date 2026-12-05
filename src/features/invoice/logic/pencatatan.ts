@@ -1,11 +1,13 @@
 import { computeTotals } from './totals';
 import type { InvoiceDraft, InvoiceLine, InvoiceTemplateType } from '../types';
+import type { PaymentState } from '../schema';
 
 export type PencatatanRow = {
   id: string;
   templateType: InvoiceTemplateType;
   isRevised: boolean;
   version: number;
+  payment: PaymentState;
   wo: string;
   noSertifikat: string;
   tanggalPelaksanaan: string;
@@ -47,6 +49,7 @@ export type StoredInvoiceRecord = {
   isRevised: boolean;
   version: number;
   payload: InvoiceDraft;
+  payment: PaymentState;
 };
 
 export function bigIntToSafeNumber(value: bigint): number {
@@ -191,6 +194,7 @@ export function buildPencatatanRow(record: StoredInvoiceRecord): PencatatanRow {
     templateType: draft.templateType === 'pallets' ? 'pallets' : 'fumigation',
     isRevised: record.isRevised,
     version: record.version,
+    payment: record.payment,
     wo: record.referenceNumber || draft.referenceNumber || '',
     noSertifikat: (draft.certificateNumbers ?? []).filter(Boolean).join(', '),
     tanggalPelaksanaan,

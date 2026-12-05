@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import type { MemoryFieldType } from '@/generated/prisma/enums';
-import { fieldMemoryEntrySchema, type FieldMemoryEntry } from '../schema';
+import {
+  fieldMemoryEntrySchema,
+  paymentStatusUpdateResponseSchema,
+  type FieldMemoryEntry,
+  type PaymentState,
+  type UpdatePaymentStatusRequest,
+} from '../schema';
 import { storedDraftSchema } from '../storage/draftStorage';
 import type { EditorSession, InvoiceDraft } from '../types';
 
@@ -26,6 +32,16 @@ export type NextNumberResult =
 
 export type FieldMemoriesResult =
   { status: 'ok'; items: FieldMemoryEntry[] } | { status: 'failed' } | Unauthenticated;
+
+export type PaymentStatusUpdateOutcome =
+  | { status: 'updated'; payment: PaymentState }
+  /** Another admin changed the status first; the caller should reload the latest data. */
+  | { status: 'conflict' }
+  /** The invoice no longer exists, e.g. another admin deleted it. */
+  | { status: 'not_found' }
+  | { status: 'invalid'; message: string }
+  | { status: 'failed' }
+  | Unauthenticated;
 
 export type DeleteFieldMemoryResult =
   { status: 'deleted' } | { status: 'failed' } | Unauthenticated;
@@ -222,6 +238,47 @@ export async function deleteFieldMemoryEntry(
       return { status: 'unauthenticated' };
     }
     return res.ok || res.status === 404 ? { status: 'deleted' } : { status: 'failed' };
+  } catch {
+    return { status: 'failed' };
+  }
+}
+
+const INVALID_PAYMENT_STATUS_MESSAGE = 'Status pembayaran tidak valid.';
+
+/**
+ * Changes the payment status of one invoice; succeeds only if nobody changed it since
+ * `request.paymentVersion`, otherwise reports a conflict and the caller should reload.
+ */
+export async function updateInvoicePaymentStatus(
+  invoiceId: string,
+  request: UpdatePaymentStatusRequest,
+  fetchFn: typeof fetch = fetch,
+): Promise<PaymentStatusUpdateOutcome> {
+  try {
+    const res = await fetchFn(`/api/invoices/${encodeURIComponent(invoiceId)}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+    switch (res.status) {
+      case 401:
+        return { status: 'unauthenticated' };
+      case 404:
+        return { status: 'not_found' };
+      case 409:
+        return { status: 'conflict' };
+      case 400: {
+        const parsed = errorResponseSchema.safeParse(await readJson(res));
+        return {
+          status: 'invalid',
+          message: parsed.success ? parsed.data.error : INVALID_PAYMENT_STATUS_MESSAGE,
+        };
+      }
+    }
+    const parsed = paymentStatusUpdateResponseSchema.safeParse(await readJson(res));
+    return res.ok && parsed.success
+      ? { status: 'updated', payment: parsed.data.payment }
+      : { status: 'failed' };
   } catch {
     return { status: 'failed' };
   }
