@@ -31,7 +31,7 @@ describe('totals & PPN calculations (C1-C13)', () => {
     expect(res.grandTotal).toBe(12_338_850);
   });
 
-  it('Sample Pallets Indokom: PPh 23 2% sebelum PPN + PPN 11%', () => {
+  it('Sample Pallets Indokom: PPh 22 2% sebelum PPN + PPN 11%', () => {
     const res = computeTotals(PALLETS_INDOKOM_SAMPLE);
     expect(res.taxableSubtotal).toBe(22_750_000);
     expect(res.pphAmount).toBe(455_000);
@@ -39,20 +39,20 @@ describe('totals & PPN calculations (C1-C13)', () => {
     expect(res.grandTotal).toBe(24_797_500);
   });
 
-  it('PPh 23 memotong 2% dari subtotal sebelum PPN termasuk baris non-taxable', () => {
+  it('PPh 22 memotong 2% dari subtotal sebelum PPN termasuk baris non-taxable', () => {
     const res = computeTotals({
       ...ARSANTA_CAFAM_SAMPLE,
       pphEnabled: true,
       pphRateBps: 200,
     });
     // taxableSubtotal = 11.838.850, nonTaxableSubtotal = 500.000, subtotal sebelum PPN = 12.338.850
-    // PPh 23 2% of 12.338.850 = 246.777; PPN 11% of 11.838.850 = 1.302.274
+    // PPh 22 2% of 12.338.850 = 246.777; PPN 11% of 11.838.850 = 1.302.274
     expect(res.pphAmount).toBe(246_777);
     expect(res.ppnAmount).toBe(1_302_274);
     expect(res.grandTotal).toBe(12_338_850 - 246_777 + 1_302_274);
   });
 
-  it('PPh 23 memotong 2% saat PPN nonaktif', () => {
+  it('PPh 22 memotong 2% saat PPN nonaktif', () => {
     const res = computeTotals({
       ...PALLETS_INDOKOM_SAMPLE,
       ppnEnabled: false,

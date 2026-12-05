@@ -119,7 +119,7 @@ describe('buildInvoiceView', () => {
       },
       {
         kind: 'pph',
-        description: 'PPH 23 2%',
+        description: 'PPH 22 2%',
         qtyText: '',
         unitLabel: '',
         priceText: '455.000',
