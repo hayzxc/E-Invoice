@@ -52,6 +52,104 @@ describe('buildInvoiceWhere', () => {
     });
     expect(buildInvoiceWhere({ ppn: 'all', q: '', status: 'ALL' })).toEqual({});
   });
+
+  it('filters an inclusive month range up to the first day after the last month', () => {
+    expect(
+      buildInvoiceWhere({
+        monthFrom: '2026-11',
+        monthTo: '2027-02',
+        ppn: 'all',
+        status: 'ALL',
+        q: '',
+      }),
+    ).toEqual({
+      invoiceDate: {
+        gte: new Date('2026-11-01T00:00:00.000Z'),
+        lt: new Date('2027-03-01T00:00:00.000Z'),
+      },
+    });
+  });
+
+  it('filters a single month given as both range ends like the legacy month filter', () => {
+    expect(
+      buildInvoiceWhere({
+        monthFrom: '2026-12',
+        monthTo: '2026-12',
+        ppn: 'all',
+        status: 'ALL',
+        q: '',
+      }),
+    ).toEqual(buildInvoiceWhere({ month: '2026-12', ppn: 'all', status: 'ALL', q: '' }));
+  });
+
+  it('leaves a month range open on the side that is missing', () => {
+    expect(buildInvoiceWhere({ monthFrom: '2026-12', ppn: 'all', status: 'ALL', q: '' })).toEqual({
+      invoiceDate: { gte: new Date('2026-12-01T00:00:00.000Z') },
+    });
+    expect(buildInvoiceWhere({ monthTo: '2026-12', ppn: 'all', status: 'ALL', q: '' })).toEqual({
+      invoiceDate: { lt: new Date('2027-01-01T00:00:00.000Z') },
+    });
+  });
+
+  it('filters an inclusive date range up to the start of the day after the last date', () => {
+    expect(
+      buildInvoiceWhere({
+        dateFrom: '2026-12-28',
+        dateTo: '2027-01-03',
+        ppn: 'all',
+        status: 'ALL',
+        q: '',
+      }),
+    ).toEqual({
+      invoiceDate: {
+        gte: new Date('2026-12-28T00:00:00.000Z'),
+        lt: new Date('2027-01-04T00:00:00.000Z'),
+      },
+    });
+  });
+
+  it('lets a date range take precedence over month filters', () => {
+    expect(
+      buildInvoiceWhere({
+        month: '2026-01',
+        monthFrom: '2026-01',
+        dateFrom: '2026-12-01',
+        dateTo: '2026-12-01',
+        ppn: 'all',
+        status: 'ALL',
+        q: '',
+      }),
+    ).toEqual({
+      invoiceDate: {
+        gte: new Date('2026-12-01T00:00:00.000Z'),
+        lt: new Date('2026-12-02T00:00:00.000Z'),
+      },
+    });
+  });
+
+  it('combines a period range with status, tax, and search filters', () => {
+    expect(
+      buildInvoiceWhere({
+        dateFrom: '2026-11-30',
+        dateTo: '2026-12-06',
+        ppn: 'non-ppn',
+        status: 'OVERDUE',
+        q: 'ALPHA',
+      }),
+    ).toEqual({
+      paymentStatus: 'OVERDUE',
+      ppnEnabled: false,
+      invoiceDate: {
+        gte: new Date('2026-11-30T00:00:00.000Z'),
+        lt: new Date('2026-12-07T00:00:00.000Z'),
+      },
+      OR: [
+        { invoiceNumber: { startsWith: 'ALPHA' } },
+        { referenceNumber: { startsWith: 'ALPHA' } },
+        { customerName: { contains: 'ALPHA', mode: 'insensitive' } },
+      ],
+    });
+  });
 });
 
 // These tests prove the PostgreSQL locking and constraint behaviour, which cannot be

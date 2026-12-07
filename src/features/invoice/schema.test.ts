@@ -202,6 +202,53 @@ describe('listInvoicesQuerySchema', () => {
     expect(listInvoicesQuerySchema.safeParse({ ppn: 'maybe' }).success).toBe(false);
     expect(listInvoicesQuerySchema.safeParse({ q: 'x'.repeat(81) }).success).toBe(false);
   });
+
+  it('accepts an inclusive multi-month range, also a single month as both ends', () => {
+    expect(
+      listInvoicesQuerySchema.parse({ monthFrom: '2026-01', monthTo: '2026-05' }),
+    ).toMatchObject({ monthFrom: '2026-01', monthTo: '2026-05' });
+    expect(
+      listInvoicesQuerySchema.safeParse({ monthFrom: '2026-03', monthTo: '2026-03' }).success,
+    ).toBe(true);
+  });
+
+  it('accepts an inclusive date range such as one Monday–Sunday week', () => {
+    expect(
+      listInvoicesQuerySchema.parse({ dateFrom: '2026-11-30', dateTo: '2026-12-06' }),
+    ).toMatchObject({ dateFrom: '2026-11-30', dateTo: '2026-12-06' });
+  });
+
+  it('rejects malformed range ends and impossible calendar dates', () => {
+    expect(listInvoicesQuerySchema.safeParse({ monthFrom: '2026-13' }).success).toBe(false);
+    expect(listInvoicesQuerySchema.safeParse({ monthTo: '2026-1' }).success).toBe(false);
+    expect(listInvoicesQuerySchema.safeParse({ dateFrom: '2026-02-30' }).success).toBe(false);
+    expect(listInvoicesQuerySchema.safeParse({ dateTo: '2026/12/01' }).success).toBe(false);
+  });
+
+  it('rejects a range whose start is after its end', () => {
+    expect(
+      listInvoicesQuerySchema.safeParse({ monthFrom: '2026-06', monthTo: '2026-05' }).success,
+    ).toBe(false);
+    expect(
+      listInvoicesQuerySchema.safeParse({ dateFrom: '2026-12-07', dateTo: '2026-12-06' }).success,
+    ).toBe(false);
+  });
+
+  it('rejects mixing period kinds in one request', () => {
+    expect(
+      listInvoicesQuerySchema.safeParse({ dateFrom: '2026-12-01', monthTo: '2026-12' }).success,
+    ).toBe(false);
+    expect(
+      listInvoicesQuerySchema.safeParse({ month: '2026-12', monthFrom: '2026-11' }).success,
+    ).toBe(false);
+    expect(
+      listInvoicesQuerySchema.safeParse({ month: '2026-12', dateTo: '2026-12-06' }).success,
+    ).toBe(false);
+  });
+
+  it('keeps accepting the legacy single month parameter', () => {
+    expect(listInvoicesQuerySchema.parse({ month: '2026-11' }).month).toBe('2026-11');
+  });
 });
 
 describe('appSettingsSchema', () => {

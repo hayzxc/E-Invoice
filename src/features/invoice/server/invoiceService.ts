@@ -312,8 +312,51 @@ export async function deleteInvoice(
   }
 }
 
+type InvoicePeriodQuery = Pick<
+  ListInvoicesQuery,
+  'month' | 'monthFrom' | 'monthTo' | 'dateFrom' | 'dateTo'
+>;
+
+/** UTC midnight of the first day of a YYYY-MM month, `monthOffset` months later. */
+function monthStartUtc(yearMonth: string, monthOffset = 0): Date {
+  const [year = 0, month = 1] = yearMonth.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1 + monthOffset, 1));
+}
+
+/** UTC midnight of a YYYY-MM-DD date, `dayOffset` days later. */
+function dayStartUtc(isoDate: string, dayOffset = 0): Date {
+  const [year = 0, month = 1, day = 1] = isoDate.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + dayOffset));
+}
+
+/**
+ * Half-open UTC range `[gte, lt)` of the period filter; every end is inclusive for the admin, so
+ * `lt` is the start of the day (or month) after it. A date range wins over a month range, which
+ * wins over the legacy single month; the request schema forbids sending more than one.
+ */
+function resolveInvoiceDateRange(
+  query: InvoicePeriodQuery,
+): Prisma.DateTimeFilter<'Invoice'> | undefined {
+  if (query.dateFrom || query.dateTo) {
+    return {
+      ...(query.dateFrom ? { gte: dayStartUtc(query.dateFrom) } : {}),
+      ...(query.dateTo ? { lt: dayStartUtc(query.dateTo, 1) } : {}),
+    };
+  }
+  if (query.monthFrom || query.monthTo) {
+    return {
+      ...(query.monthFrom ? { gte: monthStartUtc(query.monthFrom) } : {}),
+      ...(query.monthTo ? { lt: monthStartUtc(query.monthTo, 1) } : {}),
+    };
+  }
+  if (query.month) {
+    return { gte: monthStartUtc(query.month), lt: monthStartUtc(query.month, 1) };
+  }
+  return undefined;
+}
+
 export function buildInvoiceWhere(
-  query: Pick<ListInvoicesQuery, 'month' | 'ppn' | 'q' | 'status'>,
+  query: InvoicePeriodQuery & Pick<ListInvoicesQuery, 'ppn' | 'q' | 'status'>,
 ): Prisma.InvoiceWhereInput {
   const where: Prisma.InvoiceWhereInput = {};
 
@@ -325,14 +368,9 @@ export function buildInvoiceWhere(
     where.ppnEnabled = query.ppn === 'ppn';
   }
 
-  if (query.month) {
-    const [year, month] = query.month.split('-').map(Number);
-    if (year !== undefined && month !== undefined) {
-      where.invoiceDate = {
-        gte: new Date(Date.UTC(year, month - 1, 1)),
-        lt: new Date(Date.UTC(year, month, 1)),
-      };
-    }
+  const invoiceDate = resolveInvoiceDateRange(query);
+  if (invoiceDate) {
+    where.invoiceDate = invoiceDate;
   }
 
   if (query.q) {

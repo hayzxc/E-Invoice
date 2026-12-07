@@ -42,7 +42,10 @@ export const invoiceLineSchema = z.object({
     .number({ invalid_type_error: 'Harga harus berupa angka bulat' })
     .int('Harga harus berupa angka bulat')
     .min(-MONEY_LIMIT, 'Harga di luar batas aman')
-    .max(MONEY_LIMIT, 'Harga di luar batas aman'),
+    .max(MONEY_LIMIT, 'Harga di luar batas aman')
+    // A preset without a suggested price adds its row at 0: a price still to be filled in.
+    // Discounts stay possible as negative prices.
+    .refine((value) => value !== 0, { message: 'Harga biaya belum diisi' }),
   taxable: z.boolean(),
 });
 
@@ -160,6 +163,14 @@ function refineInvoiceDraft(
       code: z.ZodIssueCode.custom,
       path: ['referenceNumber'],
       message: 'Nomor referensi wajib diisi',
+    });
+  }
+
+  if (draft.templateType !== 'pallets' && draft.fumigationPlace.trim().length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['fumigationPlace'],
+      message: 'Lokasi depo fumigasi belum dipilih',
     });
   }
 
@@ -298,16 +309,53 @@ export const paymentStatusUpdateResponseSchema = z.object({
 
 export const MAX_INVOICE_PAGE_SIZE = 100;
 
-export const listInvoicesQuerySchema = z.object({
-  month: z
-    .string()
-    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Format bulan harus YYYY-MM')
-    .optional(),
+const yearMonthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Format bulan harus YYYY-MM');
+
+/**
+ * Fields of the ledger list query, without the cross-field rules: the URL-state parser reuses each
+ * field's own rule to drop a single invalid value instead of rejecting the whole link.
+ */
+export const listInvoicesQueryFieldsSchema = z.object({
+  /** Legacy single month, kept for bookmarks and API clients from before the range filters. */
+  month: yearMonthSchema.optional(),
+  monthFrom: yearMonthSchema.optional(),
+  monthTo: yearMonthSchema.optional(),
+  dateFrom: strictIsoDateSchema.optional(),
+  dateTo: strictIsoDateSchema.optional(),
   ppn: z.enum(['all', 'ppn', 'non-ppn']).default('all'),
   status: paymentStatusFilterSchema.default('ALL'),
   q: z.string().trim().max(80).default(''),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(MAX_INVOICE_PAGE_SIZE).default(50),
+});
+
+/** Period filter: at most one of `month`, `monthFrom`/`monthTo` or `dateFrom`/`dateTo`. */
+export const listInvoicesQuerySchema = listInvoicesQueryFieldsSchema.superRefine((query, ctx) => {
+  const periodKinds = [
+    query.month !== undefined,
+    query.monthFrom !== undefined || query.monthTo !== undefined,
+    query.dateFrom !== undefined || query.dateTo !== undefined,
+  ].filter(Boolean).length;
+  if (periodKinds > 1) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Gunakan satu jenis filter periode: bulan, rentang bulan, atau rentang tanggal.',
+    });
+  }
+  if (query.monthFrom && query.monthTo && query.monthFrom > query.monthTo) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['monthTo'],
+      message: 'Bulan akhir tidak boleh sebelum bulan awal.',
+    });
+  }
+  if (query.dateFrom && query.dateTo && query.dateFrom > query.dateTo) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['dateTo'],
+      message: 'Tanggal akhir tidak boleh sebelum tanggal awal.',
+    });
+  }
 });
 
 export const nextInvoiceNumberQuerySchema = z.object({

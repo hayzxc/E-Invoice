@@ -1,0 +1,92 @@
+import { isValidElement, type ReactNode } from 'react';
+import { describe, expect, it } from 'vitest';
+import { groupRowsByCustomer } from '../logic/customerRecap';
+import { INITIAL_PAYMENT_STATE } from '../logic/paymentStatus';
+import type { PencatatanRow } from '../logic/pencatatan';
+import { PencatatanReportDocument, type PencatatanReportProps } from './PencatatanReportDocument';
+
+function collectText(node: ReactNode): string[] {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return [String(node)];
+  }
+  if (Array.isArray(node)) {
+    return node.flatMap(collectText);
+  }
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return collectText(node.props.children);
+  }
+  return [];
+}
+
+function row(id: string, customer: string, grandTotal: number): PencatatanRow {
+  return {
+    id,
+    templateType: 'fumigation',
+    isRevised: false,
+    version: 1,
+    payment: INITIAL_PAYMENT_STATE,
+    wo: `WO-${id}`,
+    noSertifikat: '',
+    tanggalPelaksanaan: '2026-12-01',
+    invoiceNo: `INV-${id}`,
+    invoiceDate: '2026-12-02',
+    customer,
+    shipper: '',
+    destination: '',
+    ket: '',
+    count20: 1,
+    count40: 0,
+    countLcl: 0,
+    noContainer: '',
+    tbk: '',
+    ppnEnabled: false,
+    fees: { Fumigasi: grandTotal },
+    ppnAmount: 0,
+    pphAmount: 0,
+    grandTotal,
+  };
+}
+
+const rows = [
+  row('1', 'PT. ALPHA', 1_500_000),
+  row('2', 'pt. alpha', 500_000),
+  row('3', 'SJP', 750_000),
+];
+
+const baseProps: PencatatanReportProps = {
+  rows,
+  feeColumns: ['Fumigasi'],
+  showPpnCol: false,
+  showPphCol: false,
+  periodLabel: '01/12/2026 – 07/12/2026',
+  taxLabel: 'Semua • Belum Terbayar',
+};
+
+const textOf = (props: PencatatanReportProps) =>
+  collectText(PencatatanReportDocument(props)).join('');
+
+describe('PencatatanReportDocument customer recap', () => {
+  it('leaves out the recap when no customer recap is given', () => {
+    expect(textOf(baseProps)).not.toContain('REKAP PER CUSTOMER');
+  });
+
+  it('prints one recap line per customer with its invoice count and total', () => {
+    const text = textOf({ ...baseProps, customerRecap: groupRowsByCustomer(rows) });
+
+    expect(text).toContain('REKAP PER CUSTOMER');
+    expect(text).toContain('PT. ALPHA');
+    expect(text).toContain('2.000.000');
+    expect(text).toContain('750.000');
+    expect(text).toContain('TOTAL (2 customer)');
+    expect(text).toContain('2.750.000');
+  });
+
+  it('prints the customer recap above the invoice table', () => {
+    const text = textOf({ ...baseProps, customerRecap: groupRowsByCustomer(rows) });
+
+    const recapAt = text.indexOf('REKAP PER CUSTOMER');
+    const firstInvoiceRowAt = text.indexOf('WO-1');
+    expect(recapAt).toBeGreaterThanOrEqual(0);
+    expect(firstInvoiceRowAt).toBeGreaterThan(recapAt);
+  });
+});
