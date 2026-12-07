@@ -55,6 +55,15 @@ const SEARCH_DEBOUNCE_MS = 300;
 const MAX_SEARCH_LENGTH = 80;
 const MAX_EXPORT_ROWS = 500;
 
+// The invoice number column stays in view while the ledger scrolls sideways. Its cells need an
+// opaque background, or the columns sliding underneath show through. These are the row colours
+// (striped slate-50 at 50% and the hover tint at 60%) already mixed with the surface colour.
+const STICKY_CELL_BG = 'bg-[var(--surface)]';
+const STICKY_CELL_BG_STRIPED =
+  'bg-[color-mix(in_oklab,var(--color-slate-50)_50%,var(--surface))]';
+const STICKY_CELL_BG_HOVER = 'group-hover:bg-[color-mix(in_oklab,#eef6f9_60%,var(--surface))]';
+const STICKY_COLUMN_SHADOW = 'shadow-[4px_0_6px_-4px_rgba(15,23,42,0.18)]';
+
 const TAX_FILTER_OPTIONS: ReadonlyArray<{ value: TaxFilter; label: string }> = [
   { value: 'all', label: 'Semua' },
   { value: 'ppn', label: 'PPN' },
@@ -790,7 +799,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                       <th
                         rowSpan={2}
                         scope="col"
-                        className="sticky left-0 z-30 border-r border-b border-[var(--border)] bg-slate-100 px-3 py-2 text-center"
+                        className="border-r border-b border-[var(--border)] px-3 py-2 text-center"
                       >
                         WO
                       </th>
@@ -884,7 +893,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                     <tr className="bg-slate-50 text-[11px] font-semibold uppercase text-slate-600">
                       <th
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center"
+                        className={`sticky left-0 z-30 border-r border-b border-[var(--border)] bg-slate-50 px-3 py-1.5 text-center ${STICKY_COLUMN_SHADOW}`}
                       >
                         NO
                       </th>
@@ -965,12 +974,11 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                       </tr>
                     ) : (
                       rows.map((row, idx) => {
-                        const rowBg = idx % 2 === 1 ? 'bg-slate-50/50' : 'bg-[var(--surface)]';
+                        const striped = idx % 2 === 1;
+                        const rowBg = striped ? 'bg-slate-50/50' : 'bg-[var(--surface)]';
                         return (
-                          <tr key={row.id} className={`${rowBg} hover:bg-[#eef6f9]/60`}>
-                            <td
-                              className={`sticky left-0 z-10 border-r border-b border-[var(--border)] ${rowBg} px-3 py-1.5 text-center font-medium tabular-nums whitespace-nowrap`}
-                            >
+                          <tr key={row.id} className={`group ${rowBg} hover:bg-[#eef6f9]/60`}>
+                            <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center font-medium tabular-nums whitespace-nowrap">
                               {row.wo || '—'}
                             </td>
                             <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center tabular-nums whitespace-nowrap">
@@ -979,7 +987,11 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                             <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center tabular-nums whitespace-nowrap">
                               {formatDateCell(row.tanggalPelaksanaan)}
                             </td>
-                            <td className="min-w-[180px] border-r border-b border-[var(--border)] px-3 py-1.5 text-center font-semibold text-[var(--text)] tabular-nums whitespace-nowrap">
+                            <td
+                              className={`sticky left-0 z-10 min-w-[180px] border-r border-b border-[var(--border)] px-3 py-1.5 text-center font-semibold text-[var(--text)] tabular-nums whitespace-nowrap ${
+                                striped ? STICKY_CELL_BG_STRIPED : STICKY_CELL_BG
+                              } ${STICKY_CELL_BG_HOVER} ${STICKY_COLUMN_SHADOW}`}
+                            >
                               <PaymentStatusControl
                                 invoiceNo={row.invoiceNo}
                                 isRevised={row.isRevised}
