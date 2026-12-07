@@ -4,7 +4,9 @@ import {
   defaultPeriodForMode,
   editRangeEnd,
   formatPeriodLabel,
+  formatPeriodShortLabel,
   getWeekRangeForDate,
+  isSamePeriod,
   shiftDateRangeDays,
   shiftMonthRange,
 } from './ledgerPeriod';
@@ -112,6 +114,46 @@ describe('formatPeriodLabel', () => {
     expect(formatPeriodLabel({ mode: 'week', dateFrom: '2026-12-01', dateTo: '2026-12-07' })).toBe(
       '01/12/2026 – 07/12/2026',
     );
+  });
+});
+
+describe('formatPeriodShortLabel', () => {
+  it('names a month or month range with short month names', () => {
+    expect(formatPeriodShortLabel({ mode: 'all' })).toBe('Semua Periode');
+    expect(
+      formatPeriodShortLabel({ mode: 'months', monthFrom: '2026-12', monthTo: '2026-12' }),
+    ).toBe('Des 2026');
+    expect(
+      formatPeriodShortLabel({ mode: 'months', monthFrom: '2026-01', monthTo: '2026-05' }),
+    ).toBe('Jan 2026 – Mei 2026');
+  });
+
+  it('writes a week without repeating the shared month or year', () => {
+    expect(
+      formatPeriodShortLabel({ mode: 'week', dateFrom: '2026-12-01', dateTo: '2026-12-07' }),
+    ).toBe('1 – 7 Des 2026');
+    expect(
+      formatPeriodShortLabel({ mode: 'week', dateFrom: '2026-11-30', dateTo: '2026-12-06' }),
+    ).toBe('30 Nov – 6 Des 2026');
+    expect(
+      formatPeriodShortLabel({ mode: 'week', dateFrom: '2026-12-28', dateTo: '2027-01-03' }),
+    ).toBe('28 Des 2026 – 3 Jan 2027');
+  });
+});
+
+describe('isSamePeriod', () => {
+  it('compares the mode and both ends', () => {
+    const december = { mode: 'months', monthFrom: '2026-12', monthTo: '2026-12' } as const;
+    expect(isSamePeriod(december, { ...december })).toBe(true);
+    expect(isSamePeriod(december, { ...december, monthTo: '2027-01' })).toBe(false);
+    expect(isSamePeriod({ mode: 'all' }, { mode: 'all' })).toBe(true);
+    expect(isSamePeriod({ mode: 'all' }, december)).toBe(false);
+    expect(
+      isSamePeriod(
+        { mode: 'week', dateFrom: '2026-12-07', dateTo: '2026-12-13' },
+        { mode: 'week', dateFrom: '2026-12-07', dateTo: '2026-12-13' },
+      ),
+    ).toBe(true);
   });
 });
 

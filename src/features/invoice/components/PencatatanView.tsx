@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -21,7 +22,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { CustomerRecapTable } from './CustomerRecapTable';
 import { InvoiceRowActions } from './InvoiceRowActions';
 import { PaymentStatusControl } from './PaymentStatusControl';
-import { PeriodFilter } from './PeriodFilter';
+import { CurrentPeriodButton, FILTER_CONTROL, PeriodFilter } from './PeriodFilter';
 import { TableSkeleton } from './TableSkeleton';
 import { updateInvoicePaymentStatus } from '../client/invoiceApi';
 import { SessionExpiredError, fetchAllLedgerRows, fetchLedgerPage } from '../client/ledgerApi';
@@ -33,6 +34,7 @@ import {
   serializeLedgerUrlState,
   type LedgerFilters,
   type LedgerUrlState,
+  type TaxFilter,
 } from '../logic/ledgerUrlState';
 import {
   collectDynamicFeeColumns,
@@ -52,6 +54,12 @@ const PAGE_SIZE = 50;
 const SEARCH_DEBOUNCE_MS = 300;
 const MAX_SEARCH_LENGTH = 80;
 const MAX_EXPORT_ROWS = 500;
+
+const TAX_FILTER_OPTIONS: ReadonlyArray<{ value: TaxFilter; label: string }> = [
+  { value: 'all', label: 'Semua' },
+  { value: 'ppn', label: 'PPN' },
+  { value: 'non-ppn', label: 'Non-PPN' },
+];
 
 const EMPTY_LEDGER: PencatatanPage = {
   rows: [],
@@ -610,110 +618,115 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
           </div>
         </section>
 
-        {/* Filter Bar */}
+        {/* Filter Bar: search and the main filters on top, payment status and reset below. */}
         <section
           aria-label="Filter pencatatan"
-          className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3"
+          className="mb-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3"
         >
-          <div className="flex flex-wrap items-center gap-4">
-            <PeriodFilter period={period} onChange={(next) => updateFilters({ period: next })} />
-
-            {/* Tax Filter */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[12px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                Pajak
-              </span>
-              <div
-                role="group"
-                aria-label="Filter status pajak"
-                className="inline-flex rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-1"
-              >
-                {(
-                  [
-                    { id: 'all', label: 'Semua' },
-                    { id: 'ppn', label: 'PPN' },
-                    { id: 'non-ppn', label: 'Non-PPN' },
-                  ] as const
-                ).map((tab) => {
-                  const active = taxFilter === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => updateFilters({ ppn: tab.id })}
-                      className={`h-8 rounded-[6px] px-3.5 text-[13px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                        active
-                          ? 'bg-[var(--accent)] text-white shadow-xs'
-                          : 'text-[var(--text)] hover:bg-[#e8f4f8] hover:text-[var(--accent)]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative min-w-[16rem] flex-1">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--muted)]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Cari nomor invoice, WO, atau nama customer"
+                value={searchInput}
+                maxLength={MAX_SEARCH_LENGTH}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Cari No. Invoice, WO, atau Customer..."
+                className="h-10 w-full rounded-[8px] border border-[var(--border)] bg-[var(--surface)] pr-9 pl-9 text-[14px] text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/30"
+              />
+              {searchInput ? (
+                <button
+                  type="button"
+                  aria-label="Bersihkan pencarian"
+                  onClick={() => {
+                    setSearchInput('');
+                    updateFilters({ q: '' });
+                  }}
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[var(--muted)] hover:text-[var(--text)]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
 
-            {/* Payment Status Filter */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[12px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                Status
-              </span>
-              <div
-                role="group"
-                aria-label="Filter status pembayaran"
-                className="inline-flex flex-wrap rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-1"
+            <div className="flex flex-wrap items-center gap-2.5">
+              <PeriodFilter period={period} onChange={(next) => updateFilters({ period: next })} />
+              <CurrentPeriodButton
+                period={period}
+                onChange={(next) => updateFilters({ period: next })}
+              />
+
+              {/* Tax Filter */}
+              <label
+                className={`${FILTER_CONTROL} relative cursor-pointer gap-1 pr-0 focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/30`}
               >
-                {PAYMENT_STATUS_FILTER_OPTIONS.map((option) => {
-                  const active = statusFilter === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => updateFilters({ status: option.value })}
-                      className={`h-8 rounded-[6px] px-3 text-[13px] font-semibold whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                        active
-                          ? 'bg-[var(--accent)] text-white shadow-xs'
-                          : 'text-[var(--text)] hover:bg-[#e8f4f8] hover:text-[var(--accent)]'
-                      }`}
-                    >
+                <span className="text-[var(--muted)]">Pajak:</span>
+                <select
+                  value={taxFilter}
+                  onChange={(e) => {
+                    const next = TAX_FILTER_OPTIONS.find((o) => o.value === e.target.value);
+                    if (next) updateFilters({ ppn: next.value });
+                  }}
+                  className="h-full cursor-pointer appearance-none bg-transparent pr-9 pl-0.5 font-semibold text-[var(--text)] focus:outline-none"
+                >
+                  {TAX_FILTER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
                       {option.label}
-                    </button>
-                  );
-                })}
-              </div>
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-[var(--muted)]"
+                  aria-hidden="true"
+                />
+              </label>
             </div>
           </div>
 
-          <div className="relative w-full sm:w-80">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--muted)]"
+          <div className="mt-2.5 flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+            {/* Payment Status Filter */}
+            <span
               aria-hidden="true"
-            />
-            <input
-              type="search"
-              aria-label="Cari nomor invoice, WO, atau nama customer"
-              value={searchInput}
-              maxLength={MAX_SEARCH_LENGTH}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Cari No. Invoice, WO, atau Customer..."
-              className="h-10 w-full rounded-[8px] border border-[var(--border)] bg-[var(--bg)] pr-9 pl-9 text-[13px] text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
-            />
-            {searchInput ? (
-              <button
-                type="button"
-                aria-label="Bersihkan pencarian"
-                onClick={() => {
-                  setSearchInput('');
-                  updateFilters({ q: '' });
-                }}
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[var(--muted)] hover:text-[var(--text)]"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            ) : null}
+              className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]"
+            >
+              Status
+            </span>
+            <div
+              role="group"
+              aria-label="Filter status pembayaran"
+              className="inline-flex flex-wrap rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-0.5"
+            >
+              {PAYMENT_STATUS_FILTER_OPTIONS.map((option) => {
+                const active = statusFilter === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updateFilters({ status: option.value })}
+                    className={`h-7 rounded-[6px] px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      active
+                        ? 'bg-[var(--accent)] font-semibold text-white shadow-xs'
+                        : 'text-[var(--text)] hover:bg-[#e8f4f8] hover:text-[var(--accent)]'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={resetFilters}
+              disabled={!hasActiveFilter}
+              className="rounded px-1 text-[12px] font-medium text-[var(--muted)] underline underline-offset-2 transition-colors enabled:hover:text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-default disabled:no-underline disabled:opacity-50"
+            >
+              Reset Filter
+            </button>
           </div>
         </section>
 

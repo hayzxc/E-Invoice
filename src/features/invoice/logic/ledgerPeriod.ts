@@ -29,6 +29,21 @@ const MONTH_NAMES = [
   'Desember',
 ] as const;
 
+const SHORT_MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Agu',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+] as const;
+
 const pad2 = (value: number) => String(value).padStart(2, '0');
 
 /** YYYY-MM-DD of a date's local calendar day. */
@@ -129,6 +144,63 @@ export function formatPeriodLabel(period: LedgerPeriod): string {
       return `${formatDate(period.dateFrom)} – ${formatDate(period.dateTo)}`;
     default: {
       const exhaustive: never = period;
+      return exhaustive;
+    }
+  }
+}
+
+function shortMonthName(month: string): string {
+  return SHORT_MONTH_NAMES[Number(month) - 1] ?? month;
+}
+
+function formatShortMonth(yearMonth: string): string {
+  const [year = '', month = ''] = yearMonth.split('-');
+  return `${shortMonthName(month)} ${year}`;
+}
+
+/** `1 – 7 Des 2026`, `30 Nov – 6 Des 2026` or `28 Des 2026 – 3 Jan 2027`. */
+function formatShortDateRange(dateFrom: string, dateTo: string): string {
+  const [fromYear = '', fromMonth = '', fromDay = ''] = dateFrom.split('-');
+  const [toYear = '', toMonth = '', toDay = ''] = dateTo.split('-');
+  const end = `${Number(toDay)} ${shortMonthName(toMonth)} ${toYear}`;
+  if (fromYear !== toYear) {
+    return `${Number(fromDay)} ${shortMonthName(fromMonth)} ${fromYear} – ${end}`;
+  }
+  if (fromMonth !== toMonth) {
+    return `${Number(fromDay)} ${shortMonthName(fromMonth)} – ${end}`;
+  }
+  return `${Number(fromDay)} – ${end}`;
+}
+
+/** Compact label of the period for the filter button. */
+export function formatPeriodShortLabel(period: LedgerPeriod): string {
+  switch (period.mode) {
+    case 'all':
+      return 'Semua Periode';
+    case 'months':
+      return period.monthFrom === period.monthTo
+        ? formatShortMonth(period.monthFrom)
+        : `${formatShortMonth(period.monthFrom)} – ${formatShortMonth(period.monthTo)}`;
+    case 'week':
+      return formatShortDateRange(period.dateFrom, period.dateTo);
+    default: {
+      const exhaustive: never = period;
+      return exhaustive;
+    }
+  }
+}
+
+/** Whether two periods cover the same mode and range. */
+export function isSamePeriod(a: LedgerPeriod, b: LedgerPeriod): boolean {
+  switch (a.mode) {
+    case 'all':
+      return b.mode === 'all';
+    case 'months':
+      return b.mode === 'months' && a.monthFrom === b.monthFrom && a.monthTo === b.monthTo;
+    case 'week':
+      return b.mode === 'week' && a.dateFrom === b.dateFrom && a.dateTo === b.dateTo;
+    default: {
+      const exhaustive: never = a;
       return exhaustive;
     }
   }
