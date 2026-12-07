@@ -1,6 +1,6 @@
 import { Prisma, type Invoice, type PrismaClient } from '@/generated/prisma/client';
 import { resolvePaymentColumns } from '../logic/paymentStatus';
-import { paymentStateSchema, type PaymentState, type UpdatePaymentStatusRequest } from '../schema';
+import type { PaymentState, UpdatePaymentStatusRequest } from '../schema';
 
 export type UpdatePaymentStatusResult =
   | { ok: true; id: string; payment: PaymentState }
@@ -12,17 +12,47 @@ type PaymentColumns = Pick<
   'paymentStatus' | 'partialPaidAt' | 'paidAt' | 'paymentVersion'
 >;
 
+function brokenPaymentColumns(invoice: PaymentColumns): Error {
+  return new Error(
+    `Invoice payment columns break Invoice_payment_columns_check: status ${invoice.paymentStatus}, ` +
+      `partialPaidAt ${invoice.partialPaidAt ? 'set' : 'null'}, paidAt ${invoice.paidAt ? 'set' : 'null'}`,
+  );
+}
+
 /**
- * The API form of the payment columns. Parsing narrows the independent nullable columns to the
- * union branch of the status; the CHECK constraint "Invoice_payment_columns_check" guarantees it.
+ * The API form of the payment columns. It runs for every ledger row, so it narrows the
+ * independent nullable columns to the union branch of the status by hand instead of running the
+ * Zod schema. The CHECK constraint "Invoice_payment_columns_check" keeps the columns consistent;
+ * a combination it forbids still throws instead of reaching the client.
  */
 export function toPaymentState(invoice: PaymentColumns): PaymentState {
-  return paymentStateSchema.parse({
-    paymentStatus: invoice.paymentStatus,
-    partialPaidAt: invoice.partialPaidAt?.toISOString().slice(0, 10) ?? null,
-    paidAt: invoice.paidAt?.toISOString() ?? null,
-    paymentVersion: invoice.paymentVersion,
-  });
+  const { paymentStatus, partialPaidAt, paidAt, paymentVersion } = invoice;
+  const partialDate = partialPaidAt ? partialPaidAt.toISOString().slice(0, 10) : null;
+
+  switch (paymentStatus) {
+    case 'UNPAID':
+      if (partialPaidAt || paidAt) break;
+      return { paymentStatus, partialPaidAt: null, paidAt: null, paymentVersion };
+    case 'PARTIAL':
+      if (!partialDate || paidAt) break;
+      return { paymentStatus, partialPaidAt: partialDate, paidAt: null, paymentVersion };
+    case 'OVERDUE':
+      if (paidAt) break;
+      return { paymentStatus, partialPaidAt: partialDate, paidAt: null, paymentVersion };
+    case 'PAID':
+      if (!paidAt) break;
+      return {
+        paymentStatus,
+        partialPaidAt: partialDate,
+        paidAt: paidAt.toISOString(),
+        paymentVersion,
+      };
+    default: {
+      const exhaustive: never = paymentStatus;
+      return exhaustive;
+    }
+  }
+  throw brokenPaymentColumns(invoice);
 }
 
 /**

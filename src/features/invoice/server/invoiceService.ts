@@ -1,4 +1,5 @@
 import { Prisma, type Invoice, type PrismaClient } from '@/generated/prisma/client';
+import type { PaymentStatus } from '@/generated/prisma/enums';
 import {
   DEFAULT_SEQUENCE_SEEDS,
   allocateInvoiceNumber,
@@ -12,6 +13,8 @@ import {
   extractCustomerShortName,
   resolveRevisedLedgerColumns,
   suggestKetFromLines,
+  summarizeLedgerRows,
+  type LedgerTotals,
   type PencatatanPage,
   type PencatatanRow,
 } from '../logic/pencatatan';
@@ -55,16 +58,81 @@ function isPrismaError(error: unknown, code: 'P2002' | 'P2025'): boolean {
 }
 
 // The payload column is only ever written by this service from a Zod-validated draft.
-function readPayload(invoice: Invoice): InvoiceDraft {
+function readPayload(invoice: Pick<Invoice, 'payload'>): InvoiceDraft {
   return invoice.payload as unknown as InvoiceDraft;
 }
+
+/** The columns a ledger row is built from; the audit columns are never read for the list. */
+export const LEDGER_ROW_SELECT = {
+  id: true,
+  invoiceNumber: true,
+  referenceNumber: true,
+  customerName: true,
+  invoiceDate: true,
+  ppnEnabled: true,
+  grandTotal: true,
+  ket: true,
+  tbk: true,
+  isRevised: true,
+  version: true,
+  payload: true,
+  paymentStatus: true,
+  partialPaidAt: true,
+  paidAt: true,
+  paymentVersion: true,
+} as const satisfies Prisma.InvoiceSelect;
+
+export type LedgerInvoiceRecord = Prisma.InvoiceGetPayload<{ select: typeof LEDGER_ROW_SELECT }>;
+
+const LEDGER_ORDER_BY = [
+  { invoiceDate: 'asc' },
+  { invoiceNumber: 'asc' },
+] as const satisfies Prisma.InvoiceOrderByWithRelationInput[];
+
+type LedgerPageArgs = {
+  where: Prisma.InvoiceWhereInput;
+  orderBy: typeof LEDGER_ORDER_BY;
+  skip: number;
+  take: number;
+  select: typeof LEDGER_ROW_SELECT;
+};
+
+type LedgerTotalsArgs = {
+  where: Prisma.InvoiceWhereInput;
+  _count: { _all: true };
+  _sum: { grandTotal: true };
+};
+
+type LedgerAllRowsArgs = {
+  where: Prisma.InvoiceWhereInput;
+  orderBy: typeof LEDGER_ORDER_BY;
+  select: typeof LEDGER_ROW_SELECT;
+};
+
+/** The one read the ledger totals make: every row of the filter. A PrismaClient satisfies it. */
+export type InvoiceTotalsReader = {
+  invoice: { findMany(args: LedgerAllRowsArgs): Promise<LedgerInvoiceRecord[]> };
+};
+
+/**
+ * The two reads a ledger page makes: one page of rows and one aggregate that counts and sums the
+ * whole filter. A PrismaClient satisfies it; tests pass a fake to pin the query plan.
+ */
+export type InvoiceLedgerReader = {
+  invoice: {
+    findMany(args: LedgerPageArgs): Promise<LedgerInvoiceRecord[]>;
+    aggregate(
+      args: LedgerTotalsArgs,
+    ): Promise<{ _count: { _all: number }; _sum: { grandTotal: bigint | null } }>;
+  };
+};
 
 // InvoiceDraft contains optional properties, which Prisma's JSON input type cannot express.
 function toJsonPayload(draft: InvoiceDraft): Prisma.InputJsonValue {
   return draft as unknown as Prisma.InputJsonValue;
 }
 
-function toRow(invoice: Invoice): PencatatanRow {
+export function toRow(invoice: LedgerInvoiceRecord): PencatatanRow {
   return buildPencatatanRow({
     id: invoice.id,
     invoiceNumber: invoice.invoiceNumber,
@@ -329,14 +397,14 @@ function dayStartUtc(isoDate: string, dayOffset = 0): Date {
   return new Date(Date.UTC(year, month - 1, day + dayOffset));
 }
 
+type InvoiceDateRange = { gte?: Date; lt?: Date };
+
 /**
  * Half-open UTC range `[gte, lt)` of the period filter; every end is inclusive for the admin, so
  * `lt` is the start of the day (or month) after it. A date range wins over a month range, which
  * wins over the legacy single month; the request schema forbids sending more than one.
  */
-function resolveInvoiceDateRange(
-  query: InvoicePeriodQuery,
-): Prisma.DateTimeFilter<'Invoice'> | undefined {
+function resolveInvoiceDateRange(query: InvoicePeriodQuery): InvoiceDateRange | undefined {
   if (query.dateFrom || query.dateTo) {
     return {
       ...(query.dateFrom ? { gte: dayStartUtc(query.dateFrom) } : {}),
@@ -355,52 +423,83 @@ function resolveInvoiceDateRange(
   return undefined;
 }
 
-export function buildInvoiceWhere(
-  query: InvoicePeriodQuery & Pick<ListInvoicesQuery, 'ppn' | 'q' | 'status'>,
-): Prisma.InvoiceWhereInput {
-  const where: Prisma.InvoiceWhereInput = {};
+export type InvoiceFilterQuery = InvoicePeriodQuery &
+  Pick<ListInvoicesQuery, 'ppn' | 'q' | 'status'>;
 
+/**
+ * What the ledger filters ask for, decided once. The Prisma list (`buildInvoiceWhere`) and the
+ * SQL of the customer recap (`buildInvoiceFilterSql`) only render it, so both always match the
+ * same invoices.
+ */
+export type InvoiceFilter = {
+  paymentStatus?: PaymentStatus;
+  ppnEnabled?: boolean;
+  invoiceDate?: InvoiceDateRange;
+  /** Prefix of the invoice or reference number, or part of the customer name in any case. */
+  search?: string;
+};
+
+export function resolveInvoiceFilter(query: InvoiceFilterQuery): InvoiceFilter {
+  const filter: InvoiceFilter = {};
   if (query.status !== 'ALL') {
-    where.paymentStatus = query.status;
+    filter.paymentStatus = query.status;
   }
-
   if (query.ppn !== 'all') {
-    where.ppnEnabled = query.ppn === 'ppn';
+    filter.ppnEnabled = query.ppn === 'ppn';
   }
-
   const invoiceDate = resolveInvoiceDateRange(query);
   if (invoiceDate) {
-    where.invoiceDate = invoiceDate;
+    filter.invoiceDate = invoiceDate;
   }
-
   if (query.q) {
+    filter.search = query.q;
+  }
+  return filter;
+}
+
+export function buildInvoiceWhere(query: InvoiceFilterQuery): Prisma.InvoiceWhereInput {
+  const filter = resolveInvoiceFilter(query);
+  const where: Prisma.InvoiceWhereInput = {};
+
+  if (filter.paymentStatus) {
+    where.paymentStatus = filter.paymentStatus;
+  }
+  if (filter.ppnEnabled !== undefined) {
+    where.ppnEnabled = filter.ppnEnabled;
+  }
+  if (filter.invoiceDate) {
+    where.invoiceDate = filter.invoiceDate;
+  }
+  if (filter.search) {
     where.OR = [
       // B-Tree (text_pattern_ops) indexes serve the prefix lookups.
-      { invoiceNumber: { startsWith: query.q } },
-      { referenceNumber: { startsWith: query.q } },
+      { invoiceNumber: { startsWith: filter.search } },
+      { referenceNumber: { startsWith: filter.search } },
       // GIN trigram index serves the case-insensitive substring search.
-      { customerName: { contains: query.q, mode: 'insensitive' } },
+      { customerName: { contains: filter.search, mode: 'insensitive' } },
     ];
   }
 
   return where;
 }
 
+/** One page of the filter: two queries, the page rows and one aggregate for count and sum. */
 export async function listInvoicesPaginated(
-  db: PrismaClient,
+  db: InvoiceLedgerReader,
   query: ListInvoicesQuery,
 ): Promise<PencatatanPage> {
   const where = buildInvoiceWhere(query);
-  const [invoices, totalCount, aggregate] = await Promise.all([
+  const [invoices, aggregate] = await Promise.all([
     db.invoice.findMany({
       where,
-      orderBy: [{ invoiceDate: 'asc' }, { invoiceNumber: 'asc' }],
+      orderBy: LEDGER_ORDER_BY,
       skip: (query.page - 1) * query.pageSize,
       take: query.pageSize,
+      select: LEDGER_ROW_SELECT,
     }),
-    db.invoice.count({ where }),
-    db.invoice.aggregate({ where, _sum: { grandTotal: true } }),
+    db.invoice.aggregate({ where, _count: { _all: true }, _sum: { grandTotal: true } }),
   ]);
+  const totalCount = aggregate._count._all;
 
   return {
     rows: invoices.map(toRow),
@@ -412,4 +511,21 @@ export async function listInvoicesPaginated(
     },
     summary: { grandTotal: bigIntToSafeNumber(aggregate._sum.grandTotal ?? 0n) },
   };
+}
+
+/**
+ * Sums of every page of the filter, for the footer of the ledger table: one query. Fees, PPN and
+ * PPh come from each stored draft through the same row code as the table, so the footer always
+ * equals the sum of the rows on all pages; the client asks again only when the filters change.
+ */
+export async function listInvoiceTotals(
+  db: InvoiceTotalsReader,
+  query: InvoiceFilterQuery,
+): Promise<LedgerTotals> {
+  const invoices = await db.invoice.findMany({
+    where: buildInvoiceWhere(query),
+    orderBy: LEDGER_ORDER_BY,
+    select: LEDGER_ROW_SELECT,
+  });
+  return summarizeLedgerRows(invoices.map(toRow));
 }

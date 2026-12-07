@@ -6,8 +6,11 @@ import {
   computePencatatanTotals,
   extractContainerSummary,
   extractCustomerShortName,
+  mergeFeeColumns,
+  resolveLedgerFooter,
   resolveRevisedLedgerColumns,
   suggestKetFromLines,
+  summarizeLedgerRows,
 } from './pencatatan';
 import type { InvoiceDraft } from '../types';
 import { INITIAL_PAYMENT_STATE } from './paymentStatus';
@@ -133,6 +136,136 @@ describe('pencatatan helpers', () => {
     expect(totals.grandTotal).toBe(2_398_000);
     expect(totals.ppnAmount).toBe(242_000);
     expect(totals.pphAmount).toBe(44_000);
+  });
+});
+
+function rowOf(id: string, draft: InvoiceDraft) {
+  return buildPencatatanRow({
+    id,
+    invoiceNumber: draft.invoiceNumber,
+    referenceNumber: draft.referenceNumber,
+    customerName: 'SJP',
+    invoiceDate: draft.invoiceDate,
+    ppnEnabled: draft.ppnEnabled,
+    grandTotal: 0,
+    ket: '',
+    tbk: '',
+    isRevised: false,
+    version: 1,
+    payment: INITIAL_PAYMENT_STATE,
+    payload: draft,
+  });
+}
+
+/** A Non-PPN invoice with one Phyto fee and one LCL shipment. */
+const PHYTO_DRAFT = makeDraft({
+  ppnEnabled: false,
+  pphEnabled: false,
+  containerCount: 1,
+  containerSize: 'LCL',
+  extraContainers: [],
+  lines: [
+    {
+      id: '1',
+      description: 'Phyto',
+      showQty: false,
+      quantity: 1,
+      unitLabel: '',
+      unitPrice: 500_000,
+      taxable: false,
+    },
+  ],
+});
+
+describe('summarizeLedgerRows', () => {
+  it('sums every fee, tax and container over all rows, fee columns in ledger order', () => {
+    const totals = summarizeLedgerRows([rowOf('a', makeDraft()), rowOf('b', PHYTO_DRAFT)]);
+
+    expect(totals).toEqual({
+      feeColumns: ['Fumigation', 'Biaya Depo Patriot', 'Phyto'],
+      fees: { Fumigation: 900_000, 'Biaya Depo Patriot': 1_300_000, Phyto: 500_000 },
+      count20: 1,
+      count40: 2,
+      countLcl: 1,
+      ppnAmount: 242_000,
+      pphAmount: 44_000,
+      grandTotal: 2_898_000,
+      showPpnCol: true,
+      showPphCol: true,
+    });
+  });
+
+  it('shows the PPN and PPh columns only when a row has them', () => {
+    const totals = summarizeLedgerRows([rowOf('b', PHYTO_DRAFT)]);
+
+    expect(totals.showPpnCol).toBe(false);
+    expect(totals.showPphCol).toBe(false);
+  });
+
+  it('is all zero, with no fee columns, for no rows', () => {
+    expect(summarizeLedgerRows([])).toEqual({
+      feeColumns: [],
+      fees: {},
+      count20: 0,
+      count40: 0,
+      countLcl: 0,
+      ppnAmount: 0,
+      pphAmount: 0,
+      grandTotal: 0,
+      showPpnCol: false,
+      showPphCol: false,
+    });
+  });
+});
+
+describe('mergeFeeColumns', () => {
+  it('keeps the order of every page and appends the columns only this page has', () => {
+    expect(mergeFeeColumns(['Fumigation', 'Phyto'], ['Phyto', 'Travel', 'Fumigation'])).toEqual([
+      'Fumigation',
+      'Phyto',
+      'Travel',
+    ]);
+  });
+});
+
+describe('resolveLedgerFooter', () => {
+  const fumigation = rowOf('a', makeDraft());
+  const phyto = rowOf('b', PHYTO_DRAFT);
+
+  it('totals every page on page 2, including fees that only page 1 has', () => {
+    const allPages = summarizeLedgerRows([fumigation, phyto]);
+
+    const footer = resolveLedgerFooter([phyto], 2, allPages);
+
+    expect(footer.scope).toBe('all');
+    expect(footer.totals.grandTotal).toBe(2_898_000);
+    expect(footer.totals.ppnAmount).toBe(242_000);
+    expect(footer.totals.count40).toBe(2);
+    expect(footer.feeColumns).toEqual(['Fumigation', 'Biaya Depo Patriot', 'Phyto']);
+    expect(footer.showPpnCol).toBe(true);
+    expect(footer.showPphCol).toBe(true);
+  });
+
+  it('labels the sums as this page while the totals of every page are not there', () => {
+    const footer = resolveLedgerFooter([phyto], 2, null);
+
+    expect(footer.scope).toBe('page');
+    expect(footer.totals.grandTotal).toBe(500_000);
+    expect(footer.feeColumns).toEqual(['Phyto']);
+    expect(footer.showPpnCol).toBe(false);
+  });
+
+  it('treats the sums of the only page as the total', () => {
+    const footer = resolveLedgerFooter([fumigation, phyto], 1, null);
+
+    expect(footer.scope).toBe('all');
+    expect(footer.totals.grandTotal).toBe(2_898_000);
+  });
+
+  it('keeps a column for a fee newer than the totals of every page', () => {
+    const footer = resolveLedgerFooter([fumigation, phyto], 2, summarizeLedgerRows([fumigation]));
+
+    expect(footer.feeColumns).toEqual(['Fumigation', 'Biaya Depo Patriot', 'Phyto']);
   });
 });
 

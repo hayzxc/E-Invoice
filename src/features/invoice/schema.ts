@@ -329,8 +329,13 @@ export const listInvoicesQueryFieldsSchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(MAX_INVOICE_PAGE_SIZE).default(50),
 });
 
+type LedgerPeriodFields = Pick<
+  z.infer<typeof listInvoicesQueryFieldsSchema>,
+  'month' | 'monthFrom' | 'monthTo' | 'dateFrom' | 'dateTo'
+>;
+
 /** Period filter: at most one of `month`, `monthFrom`/`monthTo` or `dateFrom`/`dateTo`. */
-export const listInvoicesQuerySchema = listInvoicesQueryFieldsSchema.superRefine((query, ctx) => {
+function refineLedgerPeriod(query: LedgerPeriodFields, ctx: z.RefinementCtx): void {
   const periodKinds = [
     query.month !== undefined,
     query.monthFrom !== undefined || query.monthTo !== undefined,
@@ -356,6 +361,59 @@ export const listInvoicesQuerySchema = listInvoicesQueryFieldsSchema.superRefine
       message: 'Tanggal akhir tidak boleh sebelum tanggal awal.',
     });
   }
+}
+
+export const listInvoicesQuerySchema =
+  listInvoicesQueryFieldsSchema.superRefine(refineLedgerPeriod);
+
+/** The ledger filters without pagination: period, tax, payment status and search. */
+const ledgerFilterFieldsSchema = listInvoicesQueryFieldsSchema.omit({ page: true, pageSize: true });
+
+/** The ledger filters, never paginated: GET /api/invoices/totals and GET /api/invoices/recap. */
+export const ledgerFilterQuerySchema = ledgerFilterFieldsSchema.superRefine(refineLedgerPeriod);
+
+/** Query of GET /api/invoices/recap: every customer of the filter. */
+export const customerRecapQuerySchema = ledgerFilterQuerySchema;
+
+/** Query of GET /api/invoices/recap/customer: the invoices of one recap customer. */
+export const customerInvoicesQuerySchema = ledgerFilterFieldsSchema
+  .extend({ customerKey: z.string().trim().min(1).max(120) })
+  .superRefine(refineLedgerPeriod);
+
+const recapCountsSchema = z.object({
+  invoiceCount: z.number().int().nonnegative(),
+  count20: z.number().int().nonnegative(),
+  count40: z.number().int().nonnegative(),
+  countLcl: z.number().int().nonnegative(),
+  grandTotal: z.number(),
+});
+
+/** Response of GET /api/invoices/recap, checked by the client before it is shown. */
+export const customerRecapResponseSchema = z.object({
+  groups: z.array(
+    recapCountsSchema.extend({
+      customerKey: z.string(),
+      customerName: z.string(),
+      paymentStatuses: z.array(paymentStatusSchema),
+    }),
+  ),
+  summary: recapCountsSchema.extend({ customerCount: z.number().int().nonnegative() }),
+});
+
+const amountSchema = z.number().int();
+
+/** Response of GET /api/invoices/totals, checked by the client before it is shown. */
+export const ledgerTotalsResponseSchema = z.object({
+  feeColumns: z.array(z.string()),
+  fees: z.record(z.string(), amountSchema),
+  count20: z.number().int().nonnegative(),
+  count40: z.number().int().nonnegative(),
+  countLcl: z.number().int().nonnegative(),
+  ppnAmount: amountSchema,
+  pphAmount: amountSchema,
+  grandTotal: amountSchema,
+  showPpnCol: z.boolean(),
+  showPphCol: z.boolean(),
 });
 
 export const nextInvoiceNumberQuerySchema = z.object({
@@ -381,6 +439,8 @@ export type CreateInvoiceRequest = z.infer<typeof createInvoiceRequestSchema>;
 export type ReviseInvoiceRequest = z.infer<typeof reviseInvoiceRequestSchema>;
 export type PatchInvoiceMetadata = z.infer<typeof patchInvoiceMetadataSchema>;
 export type ListInvoicesQuery = z.infer<typeof listInvoicesQuerySchema>;
+export type LedgerFilterQuery = z.infer<typeof ledgerFilterQuerySchema>;
+export type CustomerInvoicesQuery = z.infer<typeof customerInvoicesQuerySchema>;
 export type PaymentStatusFilter = z.infer<typeof paymentStatusFilterSchema>;
 export type UpdatePaymentStatusRequest = z.infer<typeof updatePaymentStatusRequestSchema>;
 export type PaymentState = z.infer<typeof paymentStateSchema>;

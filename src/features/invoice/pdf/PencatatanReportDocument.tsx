@@ -1,7 +1,7 @@
 import React from 'react';
 import { Document, Page, StyleSheet, Text, View } from '@react-pdf/renderer';
 import { ensurePdfFontsRegistered } from './fonts';
-import { summarizeCustomerRecap, type CustomerRecapGroup } from '../logic/customerRecap';
+import { summarizeCustomerRecap, type CustomerRecapEntry } from '../logic/customerRecap';
 import { computePencatatanTotals, type PencatatanRow } from '../logic/pencatatan';
 import {
   CELL_PADDING_EM,
@@ -26,7 +26,7 @@ export type PencatatanReportProps = {
   periodLabel: string;
   taxLabel: string;
   /** Printed after the invoice table when the report is filtered by a payment status. */
-  customerRecap?: CustomerRecapGroup[];
+  customerRecap?: CustomerRecapEntry[];
 };
 
 const TABLE_OUTER_BORDER_PT = 0.75;
@@ -203,8 +203,8 @@ function recapCells(values: Record<RecapColumnKey, string>, bold: boolean): Reac
 
 const countCell = (count: number) => (count > 0 ? String(count) : '');
 
-/** Per-customer sums of the report rows; called inline so it stays part of one element tree. */
-function renderCustomerRecap(groups: CustomerRecapGroup[], taxLabel: string): React.ReactElement {
+/** Per-customer sums of the server recap; called inline so it stays part of one element tree. */
+function renderCustomerRecap(groups: CustomerRecapEntry[], taxLabel: string): React.ReactElement {
   const summary = summarizeCustomerRecap(groups);
   return (
     <View style={recapStyles.section}>

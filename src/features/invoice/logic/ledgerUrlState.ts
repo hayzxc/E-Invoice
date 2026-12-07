@@ -139,11 +139,16 @@ export function buildLedgerApiParams(
   page: number,
   pageSize: number,
 ): URLSearchParams {
-  const params = new URLSearchParams({
-    page: String(page),
-    pageSize: String(pageSize),
-    ...periodApiParams(filters.period),
-  });
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  for (const [key, value] of buildLedgerFilterParams(filters)) {
+    params.set(key, value);
+  }
+  return params;
+}
+
+/** The filters alone, for the recap endpoints, which are never paginated. */
+export function buildLedgerFilterParams(filters: LedgerFilters): URLSearchParams {
+  const params = new URLSearchParams(periodApiParams(filters.period));
   if (filters.ppn !== 'all') params.set('ppn', filters.ppn);
   if (filters.status !== 'ALL') params.set('status', filters.status);
   if (filters.q) params.set('q', filters.q);

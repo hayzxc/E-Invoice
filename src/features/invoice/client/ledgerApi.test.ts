@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PencatatanPage, PencatatanRow } from '../logic/pencatatan';
+import type { LedgerTotals, PencatatanPage, PencatatanRow } from '../logic/pencatatan';
 import { INITIAL_PAYMENT_STATE } from '../logic/paymentStatus';
 import type { LedgerFilters } from '../logic/ledgerUrlState';
-import { SessionExpiredError, fetchAllLedgerRows, fetchLedgerPage } from './ledgerApi';
+import type { CustomerRecap } from '../logic/customerRecap';
+import {
+  SessionExpiredError,
+  fetchAllLedgerRows,
+  fetchCustomerInvoices,
+  fetchCustomerRecap,
+  fetchLedgerPage,
+  fetchLedgerTotals,
+} from './ledgerApi';
 
 function row(id: string): PencatatanRow {
   return {
@@ -128,6 +136,160 @@ describe('fetchLedgerPage', () => {
     );
     await expect(fetchLedgerPage(filters, 1, 50, undefined, fetchFn)).rejects.toThrow(
       'Filter pencatatan tidak valid.',
+    );
+  });
+});
+
+describe('fetchLedgerTotals', () => {
+  const filters: LedgerFilters = {
+    period: { mode: 'months', monthFrom: '2026-11', monthTo: '2026-12' },
+    ppn: 'all',
+    status: 'ALL',
+    q: 'sjp',
+  };
+  const totals: LedgerTotals = {
+    feeColumns: ['Fumigation'],
+    fees: { Fumigation: 900_000 },
+    count20: 1,
+    count40: 0,
+    countLcl: 0,
+    ppnAmount: 99_000,
+    pphAmount: 0,
+    grandTotal: 999_000,
+    showPpnCol: true,
+    showPphCol: false,
+  };
+
+  it('asks the totals endpoint for the filters, never for a page', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(totals)));
+    const signal = new AbortController().signal;
+
+    await expect(fetchLedgerTotals(filters, signal, fetchFn)).resolves.toEqual(totals);
+    expect(fetchFn).toHaveBeenCalledWith(
+      '/api/invoices/totals?monthFrom=2026-11&monthTo=2026-12&q=sjp',
+      { cache: 'no-store', signal },
+    );
+  });
+
+  it('throws SessionExpiredError when the login session ended', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => new Response('{}', { status: 401 }));
+    await expect(fetchLedgerTotals(filters, undefined, fetchFn)).rejects.toBeInstanceOf(
+      SessionExpiredError,
+    );
+  });
+
+  it('refuses a response that is not ledger totals, with the server message', async () => {
+    const fetchFn = vi.fn<typeof fetch>(
+      async () =>
+        new Response(JSON.stringify({ error: 'Filter total tidak valid.' }), { status: 400 }),
+    );
+    await expect(fetchLedgerTotals(filters, undefined, fetchFn)).rejects.toThrow(
+      'Filter total tidak valid.',
+    );
+  });
+});
+
+describe('fetchCustomerRecap', () => {
+  const filters: LedgerFilters = {
+    period: { mode: 'week', dateFrom: '2026-11-30', dateTo: '2026-12-06' },
+    ppn: 'non-ppn',
+    status: 'UNPAID',
+    q: '',
+  };
+  const recap: CustomerRecap = {
+    groups: [
+      {
+        customerKey: 'sjp',
+        customerName: 'SJP',
+        invoiceCount: 2,
+        count20: 1,
+        count40: 0,
+        countLcl: 0,
+        grandTotal: 750_000,
+        paymentStatuses: ['UNPAID'],
+      },
+    ],
+    summary: {
+      customerCount: 1,
+      invoiceCount: 2,
+      count20: 1,
+      count40: 0,
+      countLcl: 0,
+      grandTotal: 750_000,
+    },
+  };
+
+  it('asks the recap endpoint for the filters, with no pagination', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(recap)));
+    const signal = new AbortController().signal;
+
+    await expect(fetchCustomerRecap(filters, signal, fetchFn)).resolves.toEqual(recap);
+    expect(fetchFn).toHaveBeenCalledWith(
+      '/api/invoices/recap?dateFrom=2026-11-30&dateTo=2026-12-06&ppn=non-ppn&status=UNPAID',
+      { cache: 'no-store', signal },
+    );
+  });
+
+  it('throws SessionExpiredError when the login session ended', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => new Response('{}', { status: 401 }));
+    await expect(fetchCustomerRecap(filters, undefined, fetchFn)).rejects.toBeInstanceOf(
+      SessionExpiredError,
+    );
+  });
+
+  it('refuses a response that is not a recap', async () => {
+    const fetchFn = vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({ groups: [{ customerKey: 1 }] })),
+    );
+    await expect(fetchCustomerRecap(filters, undefined, fetchFn)).rejects.toThrow(
+      'Gagal memuat rekap customer.',
+    );
+  });
+
+  it('throws the API error message for a rejected filter', async () => {
+    const fetchFn = vi.fn<typeof fetch>(
+      async () =>
+        new Response(JSON.stringify({ error: 'Filter rekap tidak valid.' }), { status: 400 }),
+    );
+    await expect(fetchCustomerRecap(filters, undefined, fetchFn)).rejects.toThrow(
+      'Filter rekap tidak valid.',
+    );
+  });
+});
+
+describe('fetchCustomerInvoices', () => {
+  const filters: LedgerFilters = {
+    period: { mode: 'months', monthFrom: '2026-12', monthTo: '2026-12' },
+    ppn: 'all',
+    status: 'PAID',
+    q: '',
+  };
+
+  it('asks for the invoices of one customer key within the filters', async () => {
+    const fetchFn = vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({ rows: [row('a'), row('b')] })),
+    );
+
+    const rows = await fetchCustomerInvoices(filters, 'pt. alpha & co', undefined, fetchFn);
+
+    expect(rows.map((r) => r.id)).toEqual(['a', 'b']);
+    expect(fetchFn).toHaveBeenCalledWith(
+      '/api/invoices/recap/customer?monthFrom=2026-12&monthTo=2026-12&status=PAID&customerKey=pt.+alpha+%26+co',
+      expect.objectContaining({ cache: 'no-store' }),
+    );
+  });
+
+  it('throws SessionExpiredError when the login session ended', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => new Response('{}', { status: 401 }));
+    await expect(fetchCustomerInvoices(filters, 'sjp', undefined, fetchFn)).rejects.toBeInstanceOf(
+      SessionExpiredError,
+    );
+  });
+
+  it('throws when the response has no rows', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => new Response('{}', { status: 503 }));
+    await expect(fetchCustomerInvoices(filters, 'sjp', undefined, fetchFn)).rejects.toThrow(
+      'Gagal memuat detail invoice customer.',
     );
   });
 });

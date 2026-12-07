@@ -1,6 +1,6 @@
 import { isValidElement, type ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
-import { groupRowsByCustomer } from '../logic/customerRecap';
+import type { CustomerRecapEntry } from '../logic/customerRecap';
 import { INITIAL_PAYMENT_STATE } from '../logic/paymentStatus';
 import type { PencatatanRow } from '../logic/pencatatan';
 import { PencatatanReportDocument, type PencatatanReportProps } from './PencatatanReportDocument';
@@ -53,6 +53,30 @@ const rows = [
   row('3', 'SJP', 750_000),
 ];
 
+/** The server recap of `rows`: both PT. ALPHA spellings are one customer. */
+const customerRecap: CustomerRecapEntry[] = [
+  {
+    customerKey: 'pt. alpha',
+    customerName: 'PT. ALPHA',
+    invoiceCount: 2,
+    count20: 2,
+    count40: 0,
+    countLcl: 0,
+    grandTotal: 2_000_000,
+    paymentStatuses: ['UNPAID'],
+  },
+  {
+    customerKey: 'sjp',
+    customerName: 'SJP',
+    invoiceCount: 1,
+    count20: 1,
+    count40: 0,
+    countLcl: 0,
+    grandTotal: 750_000,
+    paymentStatuses: ['UNPAID'],
+  },
+];
+
 const baseProps: PencatatanReportProps = {
   rows,
   feeColumns: ['Fumigasi'],
@@ -71,7 +95,7 @@ describe('PencatatanReportDocument customer recap', () => {
   });
 
   it('prints one recap line per customer with its invoice count and total', () => {
-    const text = textOf({ ...baseProps, customerRecap: groupRowsByCustomer(rows) });
+    const text = textOf({ ...baseProps, customerRecap });
 
     expect(text).toContain('REKAP PER CUSTOMER');
     expect(text).toContain('PT. ALPHA');
@@ -82,7 +106,7 @@ describe('PencatatanReportDocument customer recap', () => {
   });
 
   it('prints the customer recap above the invoice table', () => {
-    const text = textOf({ ...baseProps, customerRecap: groupRowsByCustomer(rows) });
+    const text = textOf({ ...baseProps, customerRecap });
 
     const recapAt = text.indexOf('REKAP PER CUSTOMER');
     const firstInvoiceRowAt = text.indexOf('WO-1');

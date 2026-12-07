@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -24,9 +24,22 @@ import { InvoiceRowActions } from './InvoiceRowActions';
 import { PaymentStatusControl } from './PaymentStatusControl';
 import { CurrentPeriodButton, FILTER_CONTROL, PeriodFilter } from './PeriodFilter';
 import { TableSkeleton } from './TableSkeleton';
+import {
+  EMPTY_CUSTOMER_DETAILS,
+  createCustomerDetailsLoader,
+  customerDetailsReducer,
+  type CustomerDetailsLoader,
+} from '../client/customerDetails';
 import { updateInvoicePaymentStatus } from '../client/invoiceApi';
-import { SessionExpiredError, fetchAllLedgerRows, fetchLedgerPage } from '../client/ledgerApi';
-import { groupRowsByCustomer } from '../logic/customerRecap';
+import {
+  SessionExpiredError,
+  fetchAllLedgerRows,
+  fetchCustomerInvoices,
+  fetchCustomerRecap,
+  fetchLedgerPage,
+  fetchLedgerTotals,
+} from '../client/ledgerApi';
+import type { CustomerRecap } from '../logic/customerRecap';
 import { formatDateCell, formatMoneyCell, formatRupiahFull } from '../logic/ledgerFormat';
 import { currentYearMonth, formatPeriodLabel } from '../logic/ledgerPeriod';
 import {
@@ -38,7 +51,10 @@ import {
 } from '../logic/ledgerUrlState';
 import {
   collectDynamicFeeColumns,
-  computePencatatanTotals,
+  hasPpnColumn,
+  hasPphColumn,
+  resolveLedgerFooter,
+  type LedgerTotals,
   type PencatatanPage,
   type PencatatanRow,
 } from '../logic/pencatatan';
@@ -59,8 +75,7 @@ const MAX_EXPORT_ROWS = 500;
 // opaque background, or the columns sliding underneath show through. These are the row colours
 // (striped slate-50 at 50% and the hover tint at 60%) already mixed with the surface colour.
 const STICKY_CELL_BG = 'bg-[var(--surface)]';
-const STICKY_CELL_BG_STRIPED =
-  'bg-[color-mix(in_oklab,var(--color-slate-50)_50%,var(--surface))]';
+const STICKY_CELL_BG_STRIPED = 'bg-[color-mix(in_oklab,var(--color-slate-50)_50%,var(--surface))]';
 const STICKY_CELL_BG_HOVER = 'group-hover:bg-[color-mix(in_oklab,#eef6f9_60%,var(--surface))]';
 const STICKY_COLUMN_SHADOW = 'shadow-[4px_0_6px_-4px_rgba(15,23,42,0.18)]';
 
@@ -76,43 +91,22 @@ const EMPTY_LEDGER: PencatatanPage = {
   summary: { grandTotal: 0 },
 };
 
-function hasPpnColumn(rows: PencatatanRow[]): boolean {
-  return rows.some((r) => r.ppnEnabled || r.ppnAmount !== 0);
-}
-
-function hasPphColumn(rows: PencatatanRow[]): boolean {
-  return rows.some((r) => r.pphAmount !== 0);
-}
-
-type LoadedLedger = { ledger: PencatatanPage; truncated: boolean };
+const EMPTY_RECAP: CustomerRecap = {
+  groups: [],
+  summary: {
+    customerCount: 0,
+    invoiceCount: 0,
+    count20: 0,
+    count40: 0,
+    countLcl: 0,
+    grandTotal: 0,
+  },
+};
 
 /**
- * Rows the view shows for the filters. The invoice table shows one page. The customer recap (a
- * payment-status filter is active) sums per customer, so it loads every matching invoice up to
- * MAX_EXPORT_ROWS: grouping only the first page would give wrong customer totals.
+ * Every row of the filter for the PDF report, fetched only when the admin downloads it; the caller
+ * checks the count against the limit.
  */
-async function loadLedger(filters: LedgerUrlState, signal: AbortSignal): Promise<LoadedLedger> {
-  if (filters.status === 'ALL') {
-    return {
-      ledger: await fetchLedgerPage(filters, filters.page, PAGE_SIZE, signal),
-      truncated: false,
-    };
-  }
-  const all = await fetchAllLedgerRows(
-    (page, pageSize) => fetchLedgerPage(filters, page, pageSize, signal),
-    { pageSize: MAX_INVOICE_PAGE_SIZE, maxRows: MAX_EXPORT_ROWS },
-  );
-  return {
-    ledger: {
-      rows: all.rows,
-      pagination: { page: 1, pageSize: MAX_EXPORT_ROWS, totalCount: all.totalCount, totalPages: 1 },
-      summary: all.summary,
-    },
-    truncated: all.truncated,
-  };
-}
-
-/** Every row of the filter for the PDF report; the caller checks the count against the limit. */
 async function loadExportRows(filters: LedgerFilters): Promise<PencatatanRow[]> {
   const all = await fetchAllLedgerRows(
     (page, pageSize) => fetchLedgerPage(filters, page, pageSize),
@@ -249,8 +243,17 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
 
   const [searchInput, setSearchInput] = useState(query);
   const [ledger, setLedger] = useState<PencatatanPage>(EMPTY_LEDGER);
-  const [recapTruncated, setRecapTruncated] = useState(false);
+  const [recap, setRecap] = useState<CustomerRecap>(EMPTY_RECAP);
+  // Sums of every page of the filter for the table footer; `totals: null` when they failed.
+  const [ledgerTotals, setLedgerTotals] = useState<{
+    key: string;
+    totals: LedgerTotals | null;
+  } | null>(null);
   const [expandedCustomers, setExpandedCustomers] = useState<ReadonlySet<string>>(() => new Set());
+  const [customerDetails, dispatchCustomerDetails] = useReducer(
+    customerDetailsReducer,
+    EMPTY_CUSTOMER_DETAILS,
+  );
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -265,6 +268,11 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
   // reload requested after an await can never fetch with the filters of an older render.
   const [reloadKey, setReloadKey] = useState(0);
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+  // Re-reads only the recap sums (one light query) and keeps the opened customers' cached details.
+  const [recapRefreshKey, setRecapRefreshKey] = useState(0);
+  const refreshRecap = useCallback(() => setRecapRefreshKey((key) => key + 1), []);
+  // Re-reads the sums of every page after a delete; paging alone never changes them.
+  const [totalsRefreshKey, setTotalsRefreshKey] = useState(0);
 
   /** The filters in the URL right now, also when called from a closure of an older render. */
   const readUrlFilters = useCallback(
@@ -286,7 +294,8 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
   const goToPage = (next: number) => updateFilters({ page: next });
 
   const rows = ledger.rows;
-  const { totalCount, totalPages } = ledger.pagination;
+  const { totalPages } = ledger.pagination;
+  const totalCount = recapMode ? recap.summary.invoiceCount : ledger.pagination.totalCount;
 
   const fetchRows = useCallback(
     async (signal: AbortSignal) => {
@@ -297,10 +306,19 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
       setLoading(true);
       setErrorMsg(null);
       try {
-        const { ledger: result, truncated } = await loadLedger(filters, signal);
-        if (!isCurrent()) return;
-        setLedger((prev) => ({ ...result, rows: keepNewerPayment(prev.rows, result.rows) }));
-        setRecapTruncated(truncated);
+        // A payment-status filter shows the per-customer recap: one grouped query on the server,
+        // never the matching rows themselves. Otherwise one page of the invoice table.
+        if (filters.status !== 'ALL') {
+          const result = await fetchCustomerRecap(filters, signal);
+          if (!isCurrent()) return;
+          setRecap(result);
+          setLedger(EMPTY_LEDGER);
+        } else {
+          const result = await fetchLedgerPage(filters, filters.page, PAGE_SIZE, signal);
+          if (!isCurrent()) return;
+          setLedger((prev) => ({ ...result, rows: keepNewerPayment(prev.rows, result.rows) }));
+          setRecap(EMPTY_RECAP);
+        }
         setSessionExpired(false);
       } catch (err) {
         if (!isCurrent()) return;
@@ -310,7 +328,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
         }
         setErrorMsg(err instanceof Error ? err.message : 'Gagal terhubung ke server.');
         setLedger(EMPTY_LEDGER);
-        setRecapTruncated(false);
+        setRecap(EMPTY_RECAP);
       } finally {
         if (isCurrent()) {
           setLoading(false);
@@ -324,7 +342,64 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
     const controller = new AbortController();
     void fetchRows(controller.signal);
     return () => controller.abort();
-  }, [fetchRows, reloadKey]);
+  }, [fetchRows, reloadKey, recapRefreshKey]);
+
+  // Details of opened recap customers load on demand and stay cached while the filters stay the
+  // same. The loader reads the filters through a ref, so it is created once for the view.
+  const latestFiltersRef = useRef<LedgerFilters>(filters);
+  const expandedCustomersRef = useRef(expandedCustomers);
+  useEffect(() => {
+    latestFiltersRef.current = filters;
+    expandedCustomersRef.current = expandedCustomers;
+  });
+  const detailsLoaderRef = useRef<CustomerDetailsLoader | null>(null);
+  const getDetailsLoader = useCallback((): CustomerDetailsLoader => {
+    detailsLoaderRef.current ??= createCustomerDetailsLoader({
+      fetchDetail: (customerKey, signal) =>
+        fetchCustomerInvoices(latestFiltersRef.current, customerKey, signal),
+      dispatch: dispatchCustomerDetails,
+      onSessionExpired: () => setSessionExpired(true),
+    });
+    return detailsLoaderRef.current;
+  }, []);
+  useEffect(() => () => detailsLoaderRef.current?.dispose(), []);
+
+  // Other filters: drop the cached details and close every customer. A reload (the button, or a
+  // conflict with another admin) keeps the open customers and loads their invoices again.
+  const filtersKey = serializeLedgerUrlState({ ...filters, page: 1 });
+  const detailsFiltersKeyRef = useRef(filtersKey);
+  useEffect(() => {
+    const loader = getDetailsLoader();
+    loader.reset();
+    if (detailsFiltersKeyRef.current !== filtersKey) {
+      detailsFiltersKeyRef.current = filtersKey;
+      setExpandedCustomers(new Set());
+      return;
+    }
+    for (const customerKey of expandedCustomersRef.current) loader.load(customerKey);
+  }, [filtersKey, reloadKey, getDetailsLoader]);
+
+  // The table footer sums every page of the filter, read once per filter: paging keeps them,
+  // other filters, a reload or a delete read them again. The recap carries its own sums.
+  const totalsKey = `${filtersKey}#${reloadKey}#${totalsRefreshKey}`;
+  useEffect(() => {
+    if (recapMode) return;
+    const controller = new AbortController();
+    fetchLedgerTotals(latestFiltersRef.current, controller.signal).then(
+      (totals) => {
+        if (!controller.signal.aborted) setLedgerTotals({ key: totalsKey, totals });
+      },
+      (err: unknown) => {
+        if (controller.signal.aborted) return;
+        if (err instanceof SessionExpiredError) {
+          setSessionExpired(true);
+          return;
+        }
+        setLedgerTotals({ key: totalsKey, totals: null });
+      },
+    );
+    return () => controller.abort();
+  }, [totalsKey, recapMode]);
 
   // Typing settles for SEARCH_DEBOUNCE_MS before the search reaches the URL (and page 1).
   useEffect(() => {
@@ -341,22 +416,22 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
     }
   }, [loading, totalCount, totalPages, page, updateFilters]);
 
-  const feeColumns = useMemo(() => collectDynamicFeeColumns(rows), [rows]);
-  const showPpnCol = useMemo(() => hasPpnColumn(rows), [rows]);
-  const showPphCol = useMemo(() => hasPphColumn(rows), [rows]);
-  const totals = useMemo(() => computePencatatanTotals(rows, feeColumns), [rows, feeColumns]);
-  // Derived from the rows, so a status change or a reload updates the customer sums with them.
-  const customerGroups = useMemo(
-    () => (recapMode ? groupRowsByCustomer(rows) : []),
-    [recapMode, rows],
+  const currentTotals = ledgerTotals?.key === totalsKey ? ledgerTotals : null;
+  const allPageTotals = recapMode ? null : (currentTotals?.totals ?? null);
+  const totalsFailed = !recapMode && currentTotals !== null && currentTotals.totals === null;
+  const footer = useMemo(
+    () => resolveLedgerFooter(rows, totalPages, allPageTotals),
+    [rows, totalPages, allPageTotals],
   );
-
+  const { feeColumns, showPpnCol, showPphCol, totals } = footer;
   const toggleCustomer = (customerKey: string) => {
+    const opening = !expandedCustomers.has(customerKey);
     setExpandedCustomers((prev) => {
       const next = new Set(prev);
       if (!next.delete(customerKey)) next.add(customerKey);
       return next;
     });
+    if (opening) getDetailsLoader().load(customerKey);
   };
 
   const handlePatchRow = async (
@@ -376,6 +451,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
         ...prev,
         rows: prev.rows.map((r) => (r.id === id ? data.row : r)),
       }));
+      dispatchCustomerDetails({ type: 'rowChanged', row: data.row });
     } else {
       setErrorMsg('Gagal menyimpan perubahan kolom. Silakan coba lagi.');
     }
@@ -402,14 +478,18 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
             ...prev,
             rows: prev.rows.map((r) => (r.id === row.id ? { ...r, payment: outcome.payment } : r)),
           }));
-          // A row that no longer matches the status filter is reloaded away so the counts stay
-          // right. The filter is read from the URL now: it may have changed during the request.
+          // The filter is read from the URL now: it may have changed during the request. The
+          // opened customer's cached invoices change in place (a row that no longer matches the
+          // status filter leaves the list), and the recap sums are read again.
           const currentStatusFilter = readUrlFilters().status;
-          if (
-            currentStatusFilter !== 'ALL' &&
-            outcome.payment.paymentStatus !== currentStatusFilter
-          ) {
-            reload();
+          dispatchCustomerDetails({
+            type: 'paymentChanged',
+            id: row.id,
+            payment: outcome.payment,
+            statusFilter: currentStatusFilter,
+          });
+          if (currentStatusFilter !== 'ALL') {
+            refreshRecap();
           }
           break;
         }
@@ -457,7 +537,13 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
       setErrorMsg('Gagal menghapus pencatatan.');
       return;
     }
+    if (recapMode) {
+      dispatchCustomerDetails({ type: 'rowRemoved', id });
+      refreshRecap();
+      return;
+    }
     // Totals and page boundaries change, so reload; step back if this page became empty.
+    setTotalsRefreshKey((key) => key + 1);
     if (rows.length === 1 && page > 1) {
       goToPage(page - 1);
     } else {
@@ -475,7 +561,12 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
     }
     setExportingPdf(true);
     try {
-      const exportRows = await loadExportRows(filters);
+      // Both reads happen only now, on the admin's request. The recap section of the PDF uses the
+      // server's grouped sums, the same numbers the recap table shows.
+      const [exportRows, exportRecap] = await Promise.all([
+        loadExportRows(filters),
+        recapMode ? fetchCustomerRecap(filters) : Promise.resolve(undefined),
+      ]);
 
       const { downloadPencatatanPdf } = await import('../pdf/downloadPencatatanPdf');
       const taxMode = taxFilter === 'ppn' ? 'PPN' : taxFilter === 'non-ppn' ? 'Non-PPN' : 'Semua';
@@ -488,7 +579,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
         showPphCol: hasPphColumn(exportRows),
         periodLabel: formatPeriodLabel(period),
         taxLabel,
-        customerRecap: recapMode ? groupRowsByCustomer(exportRows) : undefined,
+        customerRecap: exportRecap?.groups,
       });
     } catch (err) {
       if (err instanceof SessionExpiredError) {
@@ -507,13 +598,9 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
   };
 
   const bodyState = ledgerBodyState(loading, rows.length);
-  const pageScopeLabel = recapMode
-    ? recapTruncated
-      ? ` (${rows.length} pertama)`
-      : ''
-    : totalPages > 1
-      ? ' (halaman ini)'
-      : '';
+  const pageScopeLabel = !recapMode && footer.scope === 'page' ? ' (halaman ini)' : '';
+  const containerTotals = recapMode ? recap.summary : totals;
+  const grandTotal = recapMode ? recap.summary.grandTotal : ledger.summary.grandTotal;
   const feeColSpan = feeColumns.length + (showPpnCol ? 1 : 0) + (showPphCol ? 1 : 0);
   const totalColCount = 16 + feeColSpan;
   const hasActiveFilter =
@@ -600,20 +687,21 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
               Volume Kontainer{pageScopeLabel}
             </div>
             <div className="mt-1 flex items-baseline gap-3 text-[14px] font-semibold text-[var(--text)] tabular-nums">
-              <span>{totals.count20} × 20&apos;</span>
+              <span>{containerTotals.count20} × 20&apos;</span>
               <span className="text-[var(--border)]">|</span>
-              <span>{totals.count40} × 40&apos;</span>
+              <span>{containerTotals.count40} × 40&apos;</span>
               <span className="text-[var(--border)]">|</span>
-              <span>{totals.countLcl} LCL</span>
+              <span>{containerTotals.countLcl} LCL</span>
             </div>
           </div>
 
+          {/* The recap sums per customer on the server and carries no PPN; it counts customers. */}
           <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
             <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--muted)]">
-              Total PPN{pageScopeLabel}
+              {recapMode ? 'Jumlah Customer' : `Total PPN${pageScopeLabel}`}
             </div>
             <div className="mt-1 text-[18px] font-semibold text-[var(--text)] tabular-nums">
-              {formatRupiahFull(totals.ppnAmount)}
+              {recapMode ? recap.summary.customerCount : formatRupiahFull(totals.ppnAmount)}
             </div>
           </div>
 
@@ -622,7 +710,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
               Total Tagihan
             </div>
             <div className="mt-1 text-[18px] font-semibold text-[var(--accent)] tabular-nums">
-              {formatRupiahFull(ledger.summary.grandTotal)}
+              {formatRupiahFull(grandTotal)}
             </div>
           </div>
         </section>
@@ -775,12 +863,13 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
 
         {recapMode ? (
           <CustomerRecapTable
-            groups={customerGroups}
+            recap={recap}
             statusLabel={PAYMENT_STATUS_LABELS[statusFilter]}
             loading={loading}
-            truncated={recapTruncated ? { shown: rows.length, total: totalCount } : null}
             expandedKeys={expandedCustomers}
+            details={customerDetails}
             onToggle={toggleCustomer}
+            onRetry={(customerKey) => getDetailsLoader().load(customerKey)}
             savingIds={savingIds}
             onChangePaymentStatus={(row, request) => void handleChangePaymentStatus(row, request)}
             onDelete={setDeleteTarget}
@@ -1082,7 +1171,13 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                           colSpan={9}
                           className="border-t border-r border-[var(--border)] px-3 py-2 text-center"
                         >
-                          {totalPages > 1 ? 'TOTAL HALAMAN INI' : 'TOTAL'}
+                          {footer.scope === 'page'
+                            ? totalsFailed
+                              ? 'TOTAL HALAMAN INI (total semua halaman gagal dimuat)'
+                              : 'TOTAL HALAMAN INI'
+                            : totalPages > 1
+                              ? 'TOTAL SEMUA HALAMAN'
+                              : 'TOTAL'}
                         </td>
                         <td className="border-t border-r border-[var(--border)] px-2.5 py-2 text-center tabular-nums">
                           {totals.count20 || ''}

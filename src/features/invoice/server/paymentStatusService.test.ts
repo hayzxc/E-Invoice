@@ -1,9 +1,9 @@
 import { PrismaPg } from '@prisma/adapter-pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@/generated/prisma/client';
 import { INITIAL_PAYMENT_STATE } from '../logic/paymentStatus';
 import { ALPHA_AGRO_SAMPLE } from '../samples';
-import type { UpdatePaymentStatusRequest } from '../schema';
+import { paymentStateSchema, type PaymentState, type UpdatePaymentStatusRequest } from '../schema';
 import { createInvoiceFirstWins, listInvoicesPaginated, reviseInvoice } from './invoiceService';
 import { toPaymentState, updatePaymentStatus } from './paymentStatusService';
 
@@ -49,6 +49,98 @@ describe('toPaymentState', () => {
         paymentVersion: 0,
       }),
     ).toThrow();
+  });
+
+  it.each([
+    ['UNPAID with a partial date', 'UNPAID', new Date('2026-12-01T00:00:00.000Z'), null],
+    ['UNPAID with paidAt', 'UNPAID', null, new Date('2026-12-05T08:30:00.000Z')],
+    ['PARTIAL with paidAt', 'PARTIAL', new Date('2026-12-01T00:00:00.000Z'), new Date()],
+    ['OVERDUE with paidAt', 'OVERDUE', null, new Date('2026-12-05T08:30:00.000Z')],
+    ['PAID without paidAt', 'PAID', null, null],
+  ] as const)('refuses %s', (_name, paymentStatus, partialPaidAt, paidAt) => {
+    expect(() =>
+      toPaymentState({ paymentStatus, partialPaidAt, paidAt, paymentVersion: 3 }),
+    ).toThrow(/Invoice_payment_columns_check/);
+  });
+
+  it('keeps an earlier partial date on OVERDUE and PAID', () => {
+    const partialPaidAt = new Date('2026-11-20T00:00:00.000Z');
+    expect(
+      toPaymentState({ paymentStatus: 'OVERDUE', partialPaidAt, paidAt: null, paymentVersion: 4 }),
+    ).toEqual({
+      paymentStatus: 'OVERDUE',
+      partialPaidAt: '2026-11-20',
+      paidAt: null,
+      paymentVersion: 4,
+    });
+    expect(
+      toPaymentState({
+        paymentStatus: 'PAID',
+        partialPaidAt,
+        paidAt: new Date('2026-12-05T08:30:00.000Z'),
+        paymentVersion: 5,
+      }),
+    ).toEqual({
+      paymentStatus: 'PAID',
+      partialPaidAt: '2026-11-20',
+      paidAt: '2026-12-05T08:30:00.000Z',
+      paymentVersion: 5,
+    });
+  });
+
+  describe('on the hot read path', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('narrows the columns without running the Zod schema for every row', () => {
+      const parse = vi.spyOn(paymentStateSchema, 'parse');
+      const safeParse = vi.spyOn(paymentStateSchema, 'safeParse');
+
+      const state = toPaymentState({
+        paymentStatus: 'UNPAID',
+        partialPaidAt: null,
+        paidAt: null,
+        paymentVersion: 0,
+      });
+
+      expect(state).toEqual(INITIAL_PAYMENT_STATE);
+      expect(parse).not.toHaveBeenCalled();
+      expect(safeParse).not.toHaveBeenCalled();
+    });
+
+    it('returns a value the API schema accepts for every status', () => {
+      const states: PaymentState[] = [
+        toPaymentState({
+          paymentStatus: 'UNPAID',
+          partialPaidAt: null,
+          paidAt: null,
+          paymentVersion: 0,
+        }),
+        toPaymentState({
+          paymentStatus: 'PARTIAL',
+          partialPaidAt: new Date('2026-12-01T00:00:00.000Z'),
+          paidAt: null,
+          paymentVersion: 1,
+        }),
+        toPaymentState({
+          paymentStatus: 'OVERDUE',
+          partialPaidAt: null,
+          paidAt: null,
+          paymentVersion: 2,
+        }),
+        toPaymentState({
+          paymentStatus: 'PAID',
+          partialPaidAt: null,
+          paidAt: new Date('2026-12-05T08:30:00.000Z'),
+          paymentVersion: 3,
+        }),
+      ];
+      vi.restoreAllMocks();
+      for (const state of states) {
+        expect(paymentStateSchema.safeParse(state).success).toBe(true);
+      }
+    });
   });
 });
 

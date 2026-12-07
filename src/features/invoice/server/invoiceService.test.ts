@@ -1,19 +1,175 @@
 import { PrismaPg } from '@prisma/adapter-pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { PrismaClient } from '@/generated/prisma/client';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PrismaClient, type Prisma } from '@/generated/prisma/client';
 import { ALPHA_AGRO_SAMPLE } from '../samples';
 import type { CreateInvoiceRequest, PatchInvoiceMetadata, ReviseInvoiceRequest } from '../schema';
 import type { InvoiceDraft } from '../types';
+import { summarizeLedgerRows } from '../logic/pencatatan';
 import {
+  LEDGER_ROW_SELECT,
   buildInvoiceWhere,
   createInvoiceFirstWins,
   deleteInvoice,
   getInvoiceForRevision,
+  listInvoiceTotals,
   listInvoicesPaginated,
   patchInvoiceMetadata,
   previewNextInvoiceNumber,
   reviseInvoice,
+  toRow,
+  type InvoiceLedgerReader,
+  type InvoiceTotalsReader,
+  type LedgerInvoiceRecord,
 } from './invoiceService';
+
+// The stored payload column is JSON; a JSON round trip gives the sample that exact shape.
+const SAMPLE_PAYLOAD: Prisma.JsonValue = JSON.parse(JSON.stringify(ALPHA_AGRO_SAMPLE));
+
+function ledgerRecord(id: string, invoiceNumber: string): LedgerInvoiceRecord {
+  return {
+    id,
+    invoiceNumber,
+    referenceNumber: ALPHA_AGRO_SAMPLE.referenceNumber,
+    customerName: 'ALPHA AGRO',
+    invoiceDate: new Date('2026-12-01T00:00:00.000Z'),
+    ppnEnabled: false,
+    grandTotal: 1_500_000n,
+    ket: 'F',
+    tbk: '',
+    isRevised: false,
+    version: 1,
+    payload: SAMPLE_PAYLOAD,
+    paymentStatus: 'UNPAID',
+    partialPaidAt: null,
+    paidAt: null,
+    paymentVersion: 0,
+  };
+}
+
+/** A ledger reader with only the two delegate methods a page may use. */
+function fakeLedgerReader(
+  records: LedgerInvoiceRecord[],
+  totalCount: number,
+  grandTotal: bigint | null,
+) {
+  const findMany = vi.fn<InvoiceLedgerReader['invoice']['findMany']>(async () => records);
+  const aggregate = vi.fn<InvoiceLedgerReader['invoice']['aggregate']>(async () => ({
+    _count: { _all: totalCount },
+    _sum: { grandTotal },
+  }));
+  const reader: InvoiceLedgerReader = { invoice: { findMany, aggregate } };
+  return { reader, findMany, aggregate };
+}
+
+describe('listInvoiceTotals', () => {
+  const filters = { month: '2026-12', ppn: 'all', status: 'ALL', q: '' } as const;
+
+  it('reads every matching invoice in one unpaginated query and sums all of them', async () => {
+    const records = [ledgerRecord('inv-1', '26120001'), ledgerRecord('inv-2', '26120002')];
+    const findMany = vi.fn<InvoiceTotalsReader['invoice']['findMany']>(async () => records);
+
+    const totals = await listInvoiceTotals({ invoice: { findMany } }, filters);
+
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith({
+      where: buildInvoiceWhere(filters),
+      orderBy: [{ invoiceDate: 'asc' }, { invoiceNumber: 'asc' }],
+      select: LEDGER_ROW_SELECT,
+    });
+    const one = toRow(ledgerRecord('inv-1', '26120001'));
+    expect(totals.grandTotal).toBe(2 * one.grandTotal);
+    expect(totals.feeColumns).toEqual(Object.keys(one.fees));
+    expect(totals).toEqual(summarizeLedgerRows(records.map(toRow)));
+  });
+
+  it('is all zero when no invoice matches', async () => {
+    const findMany = vi.fn<InvoiceTotalsReader['invoice']['findMany']>(async () => []);
+
+    const totals = await listInvoiceTotals({ invoice: { findMany } }, filters);
+
+    expect(totals.grandTotal).toBe(0);
+    expect(totals.feeColumns).toEqual([]);
+  });
+});
+
+describe('listInvoicesPaginated query plan', () => {
+  const query = {
+    month: '2026-12',
+    ppn: 'all',
+    status: 'UNPAID',
+    q: '',
+    page: 2,
+    pageSize: 10,
+  } as const;
+
+  it('reads one page with an explicit select and counts and sums in one aggregate', async () => {
+    const { reader, findMany, aggregate } = fakeLedgerReader(
+      [ledgerRecord('inv-11', '26120011')],
+      11,
+      16_500_000n,
+    );
+
+    const page = await listInvoicesPaginated(reader, query);
+
+    const where = buildInvoiceWhere(query);
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where,
+        orderBy: [{ invoiceDate: 'asc' }, { invoiceNumber: 'asc' }],
+        skip: 10,
+        take: 10,
+        select: expect.objectContaining({ id: true, payload: true, paymentStatus: true }),
+      }),
+    );
+    expect(aggregate).toHaveBeenCalledTimes(1);
+    expect(aggregate).toHaveBeenCalledWith({
+      where,
+      _count: { _all: true },
+      _sum: { grandTotal: true },
+    });
+    expect(page.pagination).toEqual({ page: 2, pageSize: 10, totalCount: 11, totalPages: 2 });
+    expect(page.summary).toEqual({ grandTotal: 16_500_000 });
+    expect(page.rows.map((row) => row.invoiceNo)).toEqual(['26120011']);
+  });
+
+  it('selects only the columns a ledger row needs, never the audit columns', async () => {
+    const { reader, findMany } = fakeLedgerReader([], 0, 0n);
+
+    await listInvoicesPaginated(reader, query);
+
+    const select = findMany.mock.calls[0]?.[0].select ?? {};
+    expect(Object.keys(select).sort()).toEqual(
+      [
+        'customerName',
+        'grandTotal',
+        'id',
+        'invoiceDate',
+        'invoiceNumber',
+        'isRevised',
+        'ket',
+        'paidAt',
+        'partialPaidAt',
+        'payload',
+        'paymentStatus',
+        'paymentVersion',
+        'ppnEnabled',
+        'referenceNumber',
+        'tbk',
+        'version',
+      ].sort(),
+    );
+  });
+
+  it('reports a zero total when the aggregate finds no rows', async () => {
+    const { reader } = fakeLedgerReader([], 0, null);
+
+    const page = await listInvoicesPaginated(reader, query);
+
+    expect(page.summary.grandTotal).toBe(0);
+    expect(page.pagination.totalPages).toBe(1);
+  });
+});
 
 describe('buildInvoiceWhere', () => {
   it('returns an empty filter for the default query', () => {

@@ -233,6 +233,27 @@ export function collectDynamicFeeColumns(rows: PencatatanRow[]): string[] {
   return columns;
 }
 
+/** Every distinct fee across the rows: the columns of the ledger table, in ledger order. */
+export function mergeFeeColumns(primary: readonly string[], extra: readonly string[]): string[] {
+  const columns = [...primary];
+  const seen = new Set(primary);
+  for (const label of extra) {
+    if (!seen.has(label)) {
+      seen.add(label);
+      columns.push(label);
+    }
+  }
+  return columns;
+}
+
+export function hasPpnColumn(rows: readonly PencatatanRow[]): boolean {
+  return rows.some((r) => r.ppnEnabled || r.ppnAmount !== 0);
+}
+
+export function hasPphColumn(rows: readonly PencatatanRow[]): boolean {
+  return rows.some((r) => r.pphAmount !== 0);
+}
+
 export type PencatatanTotals = {
   count20: number;
   count40: number;
@@ -279,5 +300,58 @@ export function computePencatatanTotals(
     ppnAmount,
     pphAmount,
     grandTotal,
+  };
+}
+
+/** Sums of every invoice of a ledger filter, across all its pages, with the columns they fill. */
+export type LedgerTotals = PencatatanTotals & {
+  feeColumns: string[];
+  showPpnCol: boolean;
+  showPphCol: boolean;
+};
+
+export function summarizeLedgerRows(rows: PencatatanRow[]): LedgerTotals {
+  const feeColumns = collectDynamicFeeColumns(rows);
+  return {
+    ...computePencatatanTotals(rows, feeColumns),
+    feeColumns,
+    showPpnCol: hasPpnColumn(rows),
+    showPphCol: hasPphColumn(rows),
+  };
+}
+
+/** What the ledger table's footer and columns show for the page on screen. */
+export type LedgerFooter = {
+  /** 'all' when the sums cover every page of the filter, 'page' when only the rows shown. */
+  scope: 'all' | 'page';
+  totals: PencatatanTotals;
+  feeColumns: string[];
+  showPpnCol: boolean;
+  showPphCol: boolean;
+};
+
+/**
+ * The footer sums every page once `allPages` (from the server) is there; a single page is its own
+ * total. Until then a multi-page ledger shows the page's sums, labelled as such. Columns follow
+ * every page, so they stay put while paging, plus any fee on this page newer than `allPages`.
+ */
+export function resolveLedgerFooter(
+  pageRows: PencatatanRow[],
+  totalPages: number,
+  allPages: LedgerTotals | null,
+): LedgerFooter {
+  const pageColumns = collectDynamicFeeColumns(pageRows);
+  const feeColumns = allPages ? mergeFeeColumns(allPages.feeColumns, pageColumns) : pageColumns;
+  const showPpnCol = (allPages?.showPpnCol ?? false) || hasPpnColumn(pageRows);
+  const showPphCol = (allPages?.showPphCol ?? false) || hasPphColumn(pageRows);
+  if (allPages) {
+    return { scope: 'all', totals: allPages, feeColumns, showPpnCol, showPphCol };
+  }
+  return {
+    scope: totalPages <= 1 ? 'all' : 'page',
+    totals: computePencatatanTotals(pageRows, feeColumns),
+    feeColumns,
+    showPpnCol,
+    showPphCol,
   };
 }

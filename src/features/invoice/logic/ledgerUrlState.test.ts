@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildLedgerApiParams,
+  buildLedgerFilterParams,
   parseLedgerUrlState,
   serializeLedgerUrlState,
   type LedgerUrlState,
 } from './ledgerUrlState';
-import { listInvoicesQuerySchema } from '../schema';
+import { customerRecapQuerySchema, listInvoicesQuerySchema } from '../schema';
 
 const DEFAULT = '2026-12';
 const parse = (qs: string) => parseLedgerUrlState(new URLSearchParams(qs), DEFAULT);
@@ -181,6 +182,23 @@ describe('buildLedgerApiParams', () => {
       status: 'OVERDUE',
       q: 'ALPHA',
     });
+  });
+
+  it('builds the filters without pagination for the recap endpoints', () => {
+    const params = buildLedgerFilterParams({
+      period: { mode: 'months', monthFrom: '2026-01', monthTo: '2026-05' },
+      ppn: 'ppn',
+      status: 'UNPAID',
+      q: 'SJP',
+    });
+    expect(toObject(params)).toEqual({
+      monthFrom: '2026-01',
+      monthTo: '2026-05',
+      ppn: 'ppn',
+      status: 'UNPAID',
+      q: 'SJP',
+    });
+    expect(customerRecapQuerySchema.safeParse(toObject(params)).success).toBe(true);
   });
 
   it('always builds a query the API accepts', () => {

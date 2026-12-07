@@ -1,12 +1,13 @@
 'use client';
 
 import { Fragment, useId, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import type { PaymentStatus } from '@/generated/prisma/enums';
 import { InvoiceRowActions } from './InvoiceRowActions';
 import { PaymentStatusControl } from './PaymentStatusControl';
 import { TableSkeleton } from './TableSkeleton';
-import { summarizeCustomerRecap, type CustomerRecapGroup } from '../logic/customerRecap';
+import type { CustomerDetail, CustomerDetailsState } from '../client/customerDetails';
+import type { CustomerRecap, CustomerRecapEntry } from '../logic/customerRecap';
 import { formatDateCell, formatMoneyCell, formatRupiahFull } from '../logic/ledgerFormat';
 import { PAYMENT_STATUS_LABELS, ledgerBodyState } from '../logic/paymentStatus';
 import type { PencatatanRow } from '../logic/pencatatan';
@@ -40,14 +41,15 @@ type RowHandlers = {
 
 /** The invoices of one expanded customer, with the same status control and actions as the ledger. */
 function CustomerInvoiceList({
-  group,
+  customerName,
+  rows,
   savingIds,
   onChangePaymentStatus,
   onDelete,
-}: RowHandlers & { group: CustomerRecapGroup }) {
+}: RowHandlers & { customerName: string; rows: PencatatanRow[] }) {
   return (
     <table className="w-full border-separate border-spacing-0 text-[12px]">
-      <caption className="sr-only">Daftar invoice {group.customerName}</caption>
+      <caption className="sr-only">Daftar invoice {customerName}</caption>
       <thead>
         <tr className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
           <th scope="col" className={`${TH} text-center`}>
@@ -74,7 +76,7 @@ function CustomerInvoiceList({
         </tr>
       </thead>
       <tbody>
-        {group.rows.map((row) => (
+        {rows.map((row) => (
           <tr key={row.id} className="bg-[var(--surface)]">
             <td className={`${TD} min-w-[180px] text-center font-semibold`}>
               <PaymentStatusControl
@@ -106,32 +108,87 @@ function CustomerInvoiceList({
   );
 }
 
+/** The opened part of a customer row: loading, a failure with a retry, or its invoices. */
+function CustomerDetailPanel({
+  group,
+  detail,
+  onRetry,
+  ...rowHandlers
+}: RowHandlers & {
+  group: CustomerRecapEntry;
+  detail: CustomerDetail | undefined;
+  onRetry: (customerKey: string) => void;
+}) {
+  if (!detail || detail.status === 'loading') {
+    return (
+      <p
+        role="status"
+        className="flex items-center gap-2 px-3 py-3 text-[12px] text-[var(--muted)]"
+      >
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        Memuat {group.invoiceCount} invoice {group.customerName}...
+      </p>
+    );
+  }
+  if (detail.status === 'failed') {
+    return (
+      <div
+        role="alert"
+        className="flex flex-wrap items-center gap-3 px-3 py-3 text-[12px] text-[var(--danger)]"
+      >
+        <span>{detail.message}</span>
+        <button
+          type="button"
+          onClick={() => onRetry(group.customerKey)}
+          className="h-7 rounded-[4px] border border-[var(--border)] bg-[var(--surface)] px-2.5 font-medium text-[var(--text)] hover:bg-[var(--bg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          Coba lagi
+        </button>
+      </div>
+    );
+  }
+  if (detail.rows.length === 0) {
+    return (
+      <p className="px-3 py-3 text-[12px] text-[var(--muted)]">
+        Tidak ada lagi invoice customer ini untuk filter saat ini.
+      </p>
+    );
+  }
+  return (
+    <div className="overflow-x-auto rounded-[6px] border border-[var(--border)]">
+      <CustomerInvoiceList customerName={group.customerName} rows={detail.rows} {...rowHandlers} />
+    </div>
+  );
+}
+
 /**
  * "Rekap per Customer": one row per customer with its invoice count, containers and total billed
- * for the active payment-status filter. A row expands into the customer's invoices.
+ * for the active payment-status filter, summed by the server over every matching invoice. A row
+ * expands into the customer's invoices, loaded the first time it opens.
  */
 export function CustomerRecapTable({
-  groups,
+  recap,
   statusLabel,
   loading,
-  truncated,
   expandedKeys,
+  details,
   onToggle,
+  onRetry,
   emptyState,
   ...rowHandlers
 }: RowHandlers & {
-  groups: CustomerRecapGroup[];
+  recap: CustomerRecap;
   statusLabel: string;
   loading: boolean;
-  /** Set when more invoices match than could be loaded, so the sums are incomplete. */
-  truncated: { shown: number; total: number } | null;
   expandedKeys: ReadonlySet<string>;
+  details: CustomerDetailsState;
   onToggle: (customerKey: string) => void;
+  onRetry: (customerKey: string) => void;
   emptyState: ReactNode;
 }) {
   const baseId = useId();
+  const { groups, summary: totals } = recap;
   const bodyState = ledgerBodyState(loading, groups.length);
-  const totals = summarizeCustomerRecap(groups);
 
   return (
     <section aria-labelledby={`${baseId}-title`}>
@@ -142,15 +199,6 @@ export function CustomerRecapTable({
         Menampilkan <strong>Rekap per Customer</strong> untuk status: <strong>{statusLabel}</strong>{' '}
         — klik baris untuk melihat detail invoice.
       </p>
-      {truncated ? (
-        <p
-          role="status"
-          className="mb-2 rounded-[8px] border border-amber-300 bg-amber-50 px-4 py-2 text-[13px] text-amber-900"
-        >
-          Rekap hanya mencakup {truncated.shown} dari {truncated.total} invoice. Persempit periode
-          atau pencarian agar total per customer lengkap.
-        </p>
-      ) : null}
 
       <div
         role="region"
@@ -257,9 +305,12 @@ export function CustomerRecapTable({
                           colSpan={COLUMN_COUNT}
                           className="border-b border-[var(--border)] bg-slate-50/70 p-2 pl-10"
                         >
-                          <div className="overflow-x-auto rounded-[6px] border border-[var(--border)]">
-                            <CustomerInvoiceList group={group} {...rowHandlers} />
-                          </div>
+                          <CustomerDetailPanel
+                            group={group}
+                            detail={details.get(group.customerKey)}
+                            onRetry={onRetry}
+                            {...rowHandlers}
+                          />
                         </td>
                       </tr>
                     ) : null}
