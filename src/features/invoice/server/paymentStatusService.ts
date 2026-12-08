@@ -65,13 +65,12 @@ export async function updatePaymentStatus(
   id: string,
   request: UpdatePaymentStatusRequest,
   actorUsername: string,
-  now: Date = new Date(),
 ): Promise<UpdatePaymentStatusResult> {
   try {
     const updated = await db.invoice.update({
       where: { id, paymentVersion: request.paymentVersion },
       data: {
-        ...resolvePaymentColumns(request, now),
+        ...resolvePaymentColumns(request),
         paymentVersion: { increment: 1 },
         updatedByUsername: actorUsername,
       },

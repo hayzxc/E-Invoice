@@ -243,12 +243,13 @@ const strictIsoDateSchema = z
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal harus YYYY-MM-DD')
   .refine(isValidIsoDate, { message: 'Tanggal tidak valid' });
 
-const partialPaidAtInputSchema = strictIsoDateSchema
+/** A date the admin picks: the date of a partial payment or the date the invoice was paid off. */
+const paymentDateInputSchema = strictIsoDateSchema
   .refine((date) => date >= EARLIEST_PAYMENT_DATE, {
-    message: 'Tanggal bayar masuk terlalu lampau',
+    message: 'Tanggal pembayaran terlalu lampau',
   })
   .refine((date) => date <= latestPaymentDate(), {
-    message: 'Tanggal bayar masuk tidak boleh di masa depan',
+    message: 'Tanggal pembayaran tidak boleh di masa depan',
   });
 
 const paymentVersionSchema = z.number().int().min(0);
@@ -260,10 +261,14 @@ export const updatePaymentStatusRequestSchema = z.discriminatedUnion('paymentSta
   }),
   z.object({
     paymentStatus: z.literal(PaymentStatus.PARTIAL),
-    partialPaidAt: partialPaidAtInputSchema,
+    partialPaidAt: paymentDateInputSchema,
     paymentVersion: paymentVersionSchema,
   }),
-  z.object({ paymentStatus: z.literal(PaymentStatus.PAID), paymentVersion: paymentVersionSchema }),
+  z.object({
+    paymentStatus: z.literal(PaymentStatus.PAID),
+    paidAt: paymentDateInputSchema,
+    paymentVersion: paymentVersionSchema,
+  }),
   z.object({
     paymentStatus: z.literal(PaymentStatus.OVERDUE),
     paymentVersion: paymentVersionSchema,

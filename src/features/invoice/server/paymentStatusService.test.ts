@@ -174,8 +174,8 @@ describe.skipIf(!testDatabaseUrl)('updatePaymentStatus against PostgreSQL', () =
     return created;
   }
 
-  const update = (id: string, request: UpdatePaymentStatusRequest, now?: Date) =>
-    updatePaymentStatus(db, id, request, 'admin2', now);
+  const update = (id: string, request: UpdatePaymentStatusRequest) =>
+    updatePaymentStatus(db, id, request, 'admin2');
 
   it('starts every invoice as UNPAID with paymentVersion 0', async () => {
     const created = await createInvoice();
@@ -191,11 +191,14 @@ describe.skipIf(!testDatabaseUrl)('updatePaymentStatus against PostgreSQL', () =
     expect(page.rows.map((r) => r.id)).toEqual([created.row.id]);
   });
 
-  it('marks PAID, stamps paidAt, increments only paymentVersion', async () => {
+  it('marks PAID on the picked date, increments only paymentVersion', async () => {
     const created = await createInvoice();
-    const now = new Date('2026-12-05T08:30:00.000Z');
 
-    const result = await update(created.row.id, { paymentStatus: 'PAID', paymentVersion: 0 }, now);
+    const result = await update(created.row.id, {
+      paymentStatus: 'PAID',
+      paidAt: '2026-12-03',
+      paymentVersion: 0,
+    });
 
     expect(result).toEqual({
       ok: true,
@@ -203,7 +206,7 @@ describe.skipIf(!testDatabaseUrl)('updatePaymentStatus against PostgreSQL', () =
       payment: {
         paymentStatus: 'PAID',
         partialPaidAt: null,
-        paidAt: '2026-12-05T08:30:00.000Z',
+        paidAt: '2026-12-03T12:00:00.000Z',
         paymentVersion: 1,
       },
     });
@@ -216,7 +219,11 @@ describe.skipIf(!testDatabaseUrl)('updatePaymentStatus against PostgreSQL', () =
     const created = await createInvoice();
     await update(created.row.id, { paymentStatus: 'OVERDUE', paymentVersion: 0 });
 
-    const result = await update(created.row.id, { paymentStatus: 'PAID', paymentVersion: 0 });
+    const result = await update(created.row.id, {
+      paymentStatus: 'PAID',
+      paidAt: '2026-12-05',
+      paymentVersion: 0,
+    });
 
     expect(result).toEqual({ ok: false, code: 'PAYMENT_VERSION_CONFLICT' });
   });
@@ -225,7 +232,7 @@ describe.skipIf(!testDatabaseUrl)('updatePaymentStatus against PostgreSQL', () =
     const created = await createInvoice();
 
     const results = await Promise.all([
-      update(created.row.id, { paymentStatus: 'PAID', paymentVersion: 0 }),
+      update(created.row.id, { paymentStatus: 'PAID', paidAt: '2026-12-05', paymentVersion: 0 }),
       update(created.row.id, {
         paymentStatus: 'PARTIAL',
         partialPaidAt: '2026-12-01',
@@ -242,7 +249,13 @@ describe.skipIf(!testDatabaseUrl)('updatePaymentStatus against PostgreSQL', () =
   });
 
   it('reports NOT_FOUND for an unknown id', async () => {
-    expect(await update('missing-id', { paymentStatus: 'PAID', paymentVersion: 0 })).toEqual({
+    expect(
+      await update('missing-id', {
+        paymentStatus: 'PAID',
+        paidAt: '2026-12-05',
+        paymentVersion: 0,
+      }),
+    ).toEqual({
       ok: false,
       code: 'NOT_FOUND',
     });
@@ -255,7 +268,11 @@ describe.skipIf(!testDatabaseUrl)('updatePaymentStatus against PostgreSQL', () =
       partialPaidAt: '2026-12-01',
       paymentVersion: 0,
     });
-    const paid = await update(row.id, { paymentStatus: 'PAID', paymentVersion: 1 });
+    const paid = await update(row.id, {
+      paymentStatus: 'PAID',
+      paidAt: '2026-12-05',
+      paymentVersion: 1,
+    });
     const overdue = await update(row.id, { paymentStatus: 'OVERDUE', paymentVersion: 2 });
     const unpaid = await update(row.id, { paymentStatus: 'UNPAID', paymentVersion: 3 });
 
@@ -270,7 +287,11 @@ describe.skipIf(!testDatabaseUrl)('updatePaymentStatus against PostgreSQL', () =
 
   it('does not block a revision after a status change', async () => {
     const created = await createInvoice();
-    await update(created.row.id, { paymentStatus: 'PAID', paymentVersion: 0 });
+    await update(created.row.id, {
+      paymentStatus: 'PAID',
+      paidAt: '2026-12-05',
+      paymentVersion: 0,
+    });
 
     const revised = await reviseInvoice(
       db,

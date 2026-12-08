@@ -40,7 +40,7 @@ describe('PATCH /api/invoices/[id]/status', () => {
       id: 'inv-1',
       payment: paidState,
     });
-    const body = { paymentStatus: 'PAID', paymentVersion: 2 };
+    const body = { paymentStatus: 'PAID', paidAt: '2026-12-05', paymentVersion: 2 };
 
     const res = await PATCH(patch(body), context);
 
@@ -62,6 +62,13 @@ describe('PATCH /api/invoices/[id]/status', () => {
     expect(service.updatePaymentStatus).not.toHaveBeenCalled();
   });
 
+  it('rejects PAID without the picked paidAt date with 400 and never calls the service', async () => {
+    const res = await PATCH(patch({ paymentStatus: 'PAID', paymentVersion: 0 }), context);
+
+    expect(res.status).toBe(400);
+    expect(service.updatePaymentStatus).not.toHaveBeenCalled();
+  });
+
   it('rejects a malformed JSON body with 400', async () => {
     const res = await PATCH(patch('{not json'), context);
 
@@ -72,7 +79,10 @@ describe('PATCH /api/invoices/[id]/status', () => {
   it('maps NOT_FOUND to 404', async () => {
     vi.mocked(service.updatePaymentStatus).mockResolvedValue({ ok: false, code: 'NOT_FOUND' });
 
-    const res = await PATCH(patch({ paymentStatus: 'PAID', paymentVersion: 0 }), context);
+    const res = await PATCH(
+      patch({ paymentStatus: 'PAID', paidAt: '2026-12-05', paymentVersion: 0 }),
+      context,
+    );
 
     expect(res.status).toBe(404);
   });
@@ -83,7 +93,10 @@ describe('PATCH /api/invoices/[id]/status', () => {
       code: 'PAYMENT_VERSION_CONFLICT',
     });
 
-    const res = await PATCH(patch({ paymentStatus: 'PAID', paymentVersion: 0 }), context);
+    const res = await PATCH(
+      patch({ paymentStatus: 'PAID', paidAt: '2026-12-05', paymentVersion: 0 }),
+      context,
+    );
 
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({
@@ -95,7 +108,10 @@ describe('PATCH /api/invoices/[id]/status', () => {
   it('returns 503 when the database throws', async () => {
     vi.mocked(service.updatePaymentStatus).mockRejectedValue(new Error('connection refused'));
 
-    const res = await PATCH(patch({ paymentStatus: 'PAID', paymentVersion: 0 }), context);
+    const res = await PATCH(
+      patch({ paymentStatus: 'PAID', paidAt: '2026-12-05', paymentVersion: 0 }),
+      context,
+    );
 
     expect(res.status).toBe(503);
     expect((await res.json()).error).toBe('Gagal memperbarui status pembayaran.');
@@ -108,7 +124,10 @@ describe('PATCH /api/invoices/[id]/status', () => {
     });
 
     const res = await PATCH(
-      patch({ paymentStatus: 'PAID', paymentVersion: 0 }, { origin: 'http://localhost' }),
+      patch(
+        { paymentStatus: 'PAID', paidAt: '2026-12-05', paymentVersion: 0 },
+        { origin: 'http://localhost' },
+      ),
       context,
     );
 
@@ -119,7 +138,7 @@ describe('PATCH /api/invoices/[id]/status', () => {
   it('returns 403 for a cross-origin request', async () => {
     const res = await PATCH(
       patch(
-        { paymentStatus: 'PAID', paymentVersion: 0 },
+        { paymentStatus: 'PAID', paidAt: '2026-12-05', paymentVersion: 0 },
         { ...AUTH_HEADERS, origin: 'https://evil.test' },
       ),
       context,

@@ -13,8 +13,12 @@ import {
   decideStatusSelection,
   keepNewerPayment,
   ledgerBodyState,
-  partialPaymentRequest,
-  startPartialDateEdit,
+  earliestPaymentDate,
+  isPaymentDateSavable,
+  paidAtToLocalDate,
+  paidDateToInstant,
+  paymentDateRequest,
+  startPaymentDateEdit,
   resolvePaymentColumns,
 } from './paymentStatus';
 
@@ -62,17 +66,32 @@ describe('updatePaymentStatusRequestSchema', () => {
       paymentVersion: 0,
     });
     expect(result.success).toBe(false);
-    expect(result.error?.issues[0]?.message).toBe('Tanggal bayar masuk tidak boleh di masa depan');
+    expect(result.error?.issues[0]?.message).toBe('Tanggal pembayaran tidak boleh di masa depan');
   });
 
   it('requires a non-negative integer paymentVersion for every status', () => {
-    for (const paymentStatus of ['UNPAID', 'PAID', 'OVERDUE']) {
-      expect(ok({ paymentStatus, paymentVersion: 0 })).toBe(true);
-      expect(ok({ paymentStatus, paymentVersion: -1 })).toBe(false);
-      expect(ok({ paymentStatus, paymentVersion: 1.5 })).toBe(false);
-      expect(ok({ paymentStatus })).toBe(false);
+    const dates = { UNPAID: {}, OVERDUE: {}, PAID: { paidAt: '2026-12-01' } };
+    for (const [paymentStatus, date] of Object.entries(dates)) {
+      expect(ok({ paymentStatus, ...date, paymentVersion: 0 })).toBe(true);
+      expect(ok({ paymentStatus, ...date, paymentVersion: -1 })).toBe(false);
+      expect(ok({ paymentStatus, ...date, paymentVersion: 1.5 })).toBe(false);
+      expect(ok({ paymentStatus, ...date })).toBe(false);
     }
     expect(ok({ paymentStatus: 'LUNAS', paymentVersion: 0 })).toBe(false);
+  });
+
+  it('requires a valid, non-future paidAt date for PAID', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-05T08:00:00.000Z'));
+    expect(ok({ paymentStatus: 'PAID', paymentVersion: 0 })).toBe(false);
+    expect(ok({ paymentStatus: 'PAID', paidAt: '', paymentVersion: 0 })).toBe(false);
+    expect(ok({ paymentStatus: 'PAID', paidAt: '2026-02-30', paymentVersion: 0 })).toBe(false);
+    expect(
+      ok({ paymentStatus: 'PAID', paidAt: '2026-12-05T08:00:00.000Z', paymentVersion: 0 }),
+    ).toBe(false);
+    expect(ok({ paymentStatus: 'PAID', paidAt: '1999-12-31', paymentVersion: 0 })).toBe(false);
+    expect(ok({ paymentStatus: 'PAID', paidAt: '2026-12-08', paymentVersion: 0 })).toBe(false);
+    expect(ok({ paymentStatus: 'PAID', paidAt: '2026-12-05', paymentVersion: 0 })).toBe(true);
   });
 });
 
@@ -85,21 +104,22 @@ describe('listInvoicesQuerySchema status', () => {
 });
 
 describe('resolvePaymentColumns', () => {
-  const now = new Date('2026-12-05T08:00:00.000Z');
-
-  it('stamps paidAt for PAID and keeps partialPaidAt', () => {
-    expect(resolvePaymentColumns({ paymentStatus: 'PAID', paymentVersion: 1 }, now)).toEqual({
+  it('stores the picked paid-off date for PAID and keeps partialPaidAt', () => {
+    expect(
+      resolvePaymentColumns({ paymentStatus: 'PAID', paidAt: '2026-12-03', paymentVersion: 1 }),
+    ).toEqual({
       paymentStatus: 'PAID',
-      paidAt: now,
+      paidAt: new Date('2026-12-03T12:00:00.000Z'),
     });
   });
 
   it('stores the partial date and clears paidAt for PARTIAL', () => {
     expect(
-      resolvePaymentColumns(
-        { paymentStatus: 'PARTIAL', partialPaidAt: '2026-12-01', paymentVersion: 0 },
-        now,
-      ),
+      resolvePaymentColumns({
+        paymentStatus: 'PARTIAL',
+        partialPaidAt: '2026-12-01',
+        paymentVersion: 0,
+      }),
     ).toEqual({
       paymentStatus: 'PARTIAL',
       paidAt: null,
@@ -108,7 +128,7 @@ describe('resolvePaymentColumns', () => {
   });
 
   it('clears both dates for UNPAID', () => {
-    expect(resolvePaymentColumns({ paymentStatus: 'UNPAID', paymentVersion: 3 }, now)).toEqual({
+    expect(resolvePaymentColumns({ paymentStatus: 'UNPAID', paymentVersion: 3 })).toEqual({
       paymentStatus: 'UNPAID',
       paidAt: null,
       partialPaidAt: null,
@@ -116,10 +136,22 @@ describe('resolvePaymentColumns', () => {
   });
 
   it('clears paidAt but keeps partialPaidAt for OVERDUE', () => {
-    expect(resolvePaymentColumns({ paymentStatus: 'OVERDUE', paymentVersion: 3 }, now)).toEqual({
+    expect(resolvePaymentColumns({ paymentStatus: 'OVERDUE', paymentVersion: 3 })).toEqual({
       paymentStatus: 'OVERDUE',
       paidAt: null,
     });
+  });
+});
+
+describe('paid-off date round trip', () => {
+  it('reads a picked date back unchanged in the time zone the tests run in', () => {
+    const stored = paidDateToInstant('2026-12-03').toISOString();
+    expect(paidAtToLocalDate(stored)).toBe('2026-12-03');
+  });
+
+  it('reads an instant stamped before dates could be picked as its local date', () => {
+    const instant = new Date(2026, 11, 5, 23, 30); // 5 Dec 23:30 local time
+    expect(paidAtToLocalDate(instant.toISOString())).toBe('2026-12-05');
   });
 });
 
@@ -226,6 +258,7 @@ describe('ledgerBodyState', () => {
 });
 
 describe('decideStatusSelection', () => {
+  const today = '2026-12-08';
   const partial = {
     paymentStatus: 'PARTIAL',
     partialPaidAt: '2026-12-01',
@@ -235,47 +268,100 @@ describe('decideStatusSelection', () => {
 
   it('ignores picking the status the invoice already has', () => {
     expect(
-      decideStatusSelection({ ...INITIAL_PAYMENT_STATE, paymentVersion: 2 }, 'UNPAID'),
+      decideStatusSelection({ ...INITIAL_PAYMENT_STATE, paymentVersion: 2 }, 'UNPAID', today),
     ).toEqual({
       kind: 'none',
     });
   });
 
-  it('submits another status with the version the row holds', () => {
-    expect(decideStatusSelection(partial, 'PAID')).toEqual({
+  it('submits a status without a date with the version the row holds', () => {
+    expect(decideStatusSelection(partial, 'OVERDUE', today)).toEqual({
       kind: 'submit',
-      request: { paymentStatus: 'PAID', paymentVersion: 4 },
+      request: { paymentStatus: 'OVERDUE', paymentVersion: 4 },
     });
   });
 
   it('opens the date form for PARTIAL, prefilled and pinned to the current version', () => {
-    expect(decideStatusSelection(INITIAL_PAYMENT_STATE, 'PARTIAL')).toEqual({
+    expect(decideStatusSelection(INITIAL_PAYMENT_STATE, 'PARTIAL', today)).toEqual({
       kind: 'openDateForm',
-      form: { date: '', baseVersion: 0 },
+      form: { status: 'PARTIAL', date: '', baseVersion: 0 },
+    });
+  });
+
+  it('opens the date form for PAID instead of saving, starting at today', () => {
+    expect(decideStatusSelection(partial, 'PAID', today)).toEqual({
+      kind: 'openDateForm',
+      form: { status: 'PAID', date: today, baseVersion: 4 },
     });
   });
 });
 
-describe('startPartialDateEdit', () => {
+describe('startPaymentDateEdit', () => {
   it('lets the payment date of a PARTIAL invoice be corrected', () => {
     expect(
-      startPartialDateEdit({
-        paymentStatus: 'PARTIAL',
-        partialPaidAt: '2026-12-01',
-        paidAt: null,
-        paymentVersion: 4,
-      }),
-    ).toEqual({ date: '2026-12-01', baseVersion: 4 });
+      startPaymentDateEdit(
+        { paymentStatus: 'PARTIAL', partialPaidAt: '2026-12-01', paidAt: null, paymentVersion: 4 },
+        'PARTIAL',
+        '2026-12-08',
+      ),
+    ).toEqual({ status: 'PARTIAL', date: '2026-12-01', baseVersion: 4 });
+  });
+
+  it('lets the paid-off date of a PAID invoice be corrected', () => {
+    expect(
+      startPaymentDateEdit(
+        {
+          paymentStatus: 'PAID',
+          partialPaidAt: null,
+          paidAt: paidDateToInstant('2026-12-03').toISOString(),
+          paymentVersion: 5,
+        },
+        'PAID',
+        '2026-12-08',
+      ),
+    ).toEqual({ status: 'PAID', date: '2026-12-03', baseVersion: 5 });
   });
 });
 
-describe('partialPaymentRequest', () => {
+describe('earliestPaymentDate and isPaymentDateSavable', () => {
+  const overdue = {
+    paymentStatus: 'OVERDUE',
+    partialPaidAt: '2026-12-02',
+    paidAt: null,
+    paymentVersion: 2,
+  } as const;
+
+  it('keeps the paid-off date on or after the partial payment', () => {
+    const form = { status: 'PAID', date: '2026-12-01', baseVersion: 2 } as const;
+    expect(earliestPaymentDate(form, overdue)).toBe('2026-12-02');
+    expect(earliestPaymentDate({ ...form, status: 'PARTIAL' }, overdue)).toBeNull();
+    expect(earliestPaymentDate(form, INITIAL_PAYMENT_STATE)).toBeNull();
+  });
+
+  it('accepts only a filled date between min and today', () => {
+    expect(isPaymentDateSavable('', '2026-12-08', null)).toBe(false);
+    expect(isPaymentDateSavable('2026-12-09', '2026-12-08', null)).toBe(false);
+    expect(isPaymentDateSavable('2026-12-01', '2026-12-08', '2026-12-02')).toBe(false);
+    expect(isPaymentDateSavable('2026-12-02', '2026-12-08', '2026-12-02')).toBe(true);
+    expect(isPaymentDateSavable('2026-12-08', '2026-12-08', null)).toBe(true);
+  });
+});
+
+describe('paymentDateRequest', () => {
   it('sends the version the form was opened with, so a change meanwhile becomes a 409', () => {
     // Form opened at version 2; another admin's change has since moved the row to version 3.
-    expect(partialPaymentRequest({ date: '2026-12-01', baseVersion: 2 })).toEqual({
+    expect(paymentDateRequest({ status: 'PARTIAL', date: '2026-12-01', baseVersion: 2 })).toEqual({
       paymentStatus: 'PARTIAL',
       partialPaidAt: '2026-12-01',
       paymentVersion: 2,
+    });
+  });
+
+  it('sends the picked paid-off date for PAID', () => {
+    expect(paymentDateRequest({ status: 'PAID', date: '2026-12-03', baseVersion: 4 })).toEqual({
+      paymentStatus: 'PAID',
+      paidAt: '2026-12-03',
+      paymentVersion: 4,
     });
   });
 });

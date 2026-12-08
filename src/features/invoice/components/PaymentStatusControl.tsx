@@ -7,12 +7,16 @@ import { paymentStatusSchema, type PaymentState, type UpdatePaymentStatusRequest
 import {
   PAYMENT_STATUS_LABELS,
   decideStatusSelection,
-  partialPaymentRequest,
-  startPartialDateEdit,
-  type PartialDateForm,
+  earliestPaymentDate,
+  isPaymentDateSavable,
+  paidAtToLocalDate,
+  paymentDateRequest,
+  startPaymentDateEdit,
+  type DatedPaymentStatus,
+  type PaymentDateForm,
 } from '../logic/paymentStatus';
 
-type EditState = { mode: 'idle' } | { mode: 'pickingPartialDate'; form: PartialDateForm };
+type EditState = { mode: 'idle' } | { mode: 'pickingDate'; form: PaymentDateForm };
 
 const STATUS_OPTIONS = Object.values(PaymentStatus);
 
@@ -30,20 +34,34 @@ function formatCalendarDate(iso: string): string {
   return `${day}/${month}/${year}`;
 }
 
-/** An instant (ISO timestamp) as dd/mm/yyyy in the viewer's time zone. */
-function formatInstantDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('id-ID', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
-}
-
 const SELECT_TONE: Record<PaymentState['paymentStatus'], string> = {
   UNPAID: 'border-[var(--border)] text-[var(--text)]',
   PARTIAL: 'border-amber-300 text-amber-900',
   PAID: 'border-emerald-300 text-emerald-800',
   OVERDUE: 'border-rose-300 text-rose-800',
+};
+
+/** Wording and colours of the date form for each status it saves. */
+const DATE_FORM: Record<
+  DatedPaymentStatus,
+  { label: string; editLabel: string; box: string; heading: string; input: string; link: string }
+> = {
+  PARTIAL: {
+    label: 'Tanggal bayar masuk',
+    editLabel: 'Ubah tanggal bayar masuk',
+    box: 'border-amber-300 bg-amber-50',
+    heading: 'text-amber-900',
+    input: 'border-amber-300 focus-visible:ring-amber-400',
+    link: 'hover:bg-amber-100 focus-visible:ring-amber-400',
+  },
+  PAID: {
+    label: 'Tanggal lunas',
+    editLabel: 'Ubah tanggal lunas',
+    box: 'border-emerald-300 bg-emerald-50',
+    heading: 'text-emerald-900',
+    input: 'border-emerald-300 focus-visible:ring-emerald-400',
+    link: 'hover:bg-emerald-100 focus-visible:ring-emerald-400',
+  },
 };
 
 export function PaymentStatusControl({
@@ -65,7 +83,7 @@ export function PaymentStatusControl({
   const dateHintId = useId();
 
   const isPaid = payment.paymentStatus === 'PAID';
-  const selectValue = edit.mode === 'pickingPartialDate' ? 'PARTIAL' : payment.paymentStatus;
+  const selectValue = edit.mode === 'pickingDate' ? edit.form.status : payment.paymentStatus;
   const maxDate = localToday();
 
   const closeDateEditor = () => {
@@ -73,13 +91,17 @@ export function PaymentStatusControl({
     selectRef.current?.focus();
   };
 
+  const openDateEditor = (status: DatedPaymentStatus) => {
+    setEdit({ mode: 'pickingDate', form: startPaymentDateEdit(payment, status, localToday()) });
+  };
+
   const handleSelect = (value: string) => {
     const parsed = paymentStatusSchema.safeParse(value);
     if (!parsed.success) return;
-    const selection = decideStatusSelection(payment, parsed.data);
+    const selection = decideStatusSelection(payment, parsed.data, localToday());
     switch (selection.kind) {
       case 'openDateForm':
-        setEdit({ mode: 'pickingPartialDate', form: selection.form });
+        setEdit({ mode: 'pickingDate', form: selection.form });
         return;
       case 'submit':
         setEdit({ mode: 'idle' });
@@ -95,10 +117,90 @@ export function PaymentStatusControl({
     }
   };
 
-  const savePartial = (form: PartialDateForm) => {
-    onChange(partialPaymentRequest(form));
+  const saveDate = (form: PaymentDateForm) => {
+    onChange(paymentDateRequest(form));
     closeDateEditor();
   };
+
+  const renderDateForm = (form: PaymentDateForm) => {
+    const copy = DATE_FORM[form.status];
+    const minDate = earliestPaymentDate(form, payment);
+    const savable = isPaymentDateSavable(form.date, maxDate, minDate);
+    return (
+      <form
+        className={`flex flex-col items-stretch gap-1 rounded-[6px] border p-1.5 text-left font-normal ${copy.box}`}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (savable) saveDate(form);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            closeDateEditor();
+          }
+        }}
+      >
+        <label htmlFor={dateInputId} className={`text-[10px] font-semibold ${copy.heading}`}>
+          {copy.label}
+        </label>
+        <input
+          id={dateInputId}
+          type="date"
+          required
+          autoFocus
+          min={minDate ?? undefined}
+          max={maxDate}
+          value={form.date}
+          disabled={busy}
+          aria-describedby={dateHintId}
+          onChange={(e) =>
+            setEdit({ mode: 'pickingDate', form: { ...form, date: e.target.value } })
+          }
+          className={`h-7 rounded-[4px] border bg-white px-1.5 text-[11px] text-[var(--text)] focus:outline-none focus-visible:ring-2 ${copy.input}`}
+        />
+        {minDate ? (
+          <span className="text-[10px] text-[var(--muted)]">
+            Tidak sebelum bayar sebagian {formatCalendarDate(minDate)}
+          </span>
+        ) : null}
+        <span id={dateHintId} className="sr-only">
+          Untuk invoice {invoiceNo}. Tidak boleh setelah hari ini
+          {minDate ? ` atau sebelum ${formatCalendarDate(minDate)}` : ''}.
+        </span>
+        <div className="flex justify-end gap-1">
+          <button
+            type="button"
+            onClick={closeDateEditor}
+            className="h-6 rounded-[4px] border border-[var(--border)] bg-white px-2 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            disabled={busy || !savable}
+            className="h-6 rounded-[4px] bg-[var(--accent)] px-2 text-[11px] font-medium text-white hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Simpan
+          </button>
+        </div>
+      </form>
+    );
+  };
+
+  // Re-picking the selected option fires no change event, so correcting the stored date of a
+  // PARTIAL or PAID invoice needs its own entry point.
+  const renderEditDateButton = (status: DatedPaymentStatus) =>
+    edit.mode === 'idle' ? (
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => openDateEditor(status)}
+        aria-label={`${DATE_FORM[status].editLabel} invoice ${invoiceNo}`}
+        className={`rounded-[3px] px-1 underline underline-offset-2 focus:outline-none focus-visible:ring-2 disabled:cursor-wait disabled:opacity-60 ${DATE_FORM[status].link}`}
+      >
+        Ubah tanggal
+      </button>
+    ) : null;
 
   return (
     <div className="flex flex-col items-center gap-1">
@@ -143,82 +245,18 @@ export function PaymentStatusControl({
         ) : null}
       </div>
 
-      {edit.mode === 'pickingPartialDate' ? (
-        <form
-          className="flex flex-col items-stretch gap-1 rounded-[6px] border border-amber-300 bg-amber-50 p-1.5 text-left font-normal"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (edit.form.date !== '' && edit.form.date <= maxDate) savePartial(edit.form);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              closeDateEditor();
-            }
-          }}
-        >
-          <label htmlFor={dateInputId} className="text-[10px] font-semibold text-amber-900">
-            Tanggal bayar masuk
-          </label>
-          <input
-            id={dateInputId}
-            type="date"
-            required
-            autoFocus
-            max={maxDate}
-            value={edit.form.date}
-            disabled={busy}
-            aria-describedby={dateHintId}
-            onChange={(e) =>
-              setEdit({ mode: 'pickingPartialDate', form: { ...edit.form, date: e.target.value } })
-            }
-            className="h-7 rounded-[4px] border border-amber-300 bg-white px-1.5 text-[11px] text-[var(--text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-          />
-          <span id={dateHintId} className="sr-only">
-            Untuk invoice {invoiceNo}. Tidak boleh setelah hari ini.
-          </span>
-          <div className="flex justify-end gap-1">
-            <button
-              type="button"
-              onClick={closeDateEditor}
-              className="h-6 rounded-[4px] border border-[var(--border)] bg-white px-2 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={busy || edit.form.date === '' || edit.form.date > maxDate}
-              className="h-6 rounded-[4px] bg-[var(--accent)] px-2 text-[11px] font-medium text-white hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Simpan
-            </button>
-          </div>
-        </form>
-      ) : null}
+      {edit.mode === 'pickingDate' ? renderDateForm(edit.form) : null}
 
       {isPaid ? (
-        <span className="text-[10px] font-medium text-emerald-700">
-          Lunas {formatInstantDate(payment.paidAt)}
+        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700">
+          Lunas {formatCalendarDate(paidAtToLocalDate(payment.paidAt))}
+          {renderEditDateButton('PAID')}
         </span>
       ) : null}
       {payment.paymentStatus === 'PARTIAL' ? (
         <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-700">
           Bayar masuk {formatCalendarDate(payment.partialPaidAt)}
-          {edit.mode === 'idle' ? (
-            // Re-picking the selected option fires no change event, so correcting the date of a
-            // partial payment needs its own entry point.
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                setEdit({ mode: 'pickingPartialDate', form: startPartialDateEdit(payment) })
-              }
-              aria-label={`Ubah tanggal bayar masuk invoice ${invoiceNo}`}
-              className="rounded-[3px] px-1 underline underline-offset-2 hover:bg-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-wait disabled:opacity-60"
-            >
-              Ubah tanggal
-            </button>
-          ) : null}
+          {renderEditDateButton('PARTIAL')}
         </span>
       ) : null}
       {(payment.paymentStatus === 'PAID' || payment.paymentStatus === 'OVERDUE') &&

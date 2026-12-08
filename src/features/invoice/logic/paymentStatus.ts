@@ -36,13 +36,28 @@ export type PaymentColumnsUpdate = {
 };
 
 /**
+ * The paidAt instant of a paid-off date the admin picked. paidAt is a timestamp column (rows
+ * paid before the date could be picked hold the moment they were marked), so a picked date is
+ * stored at 12:00 UTC: that instant falls on the same calendar day in every time zone from
+ * UTC-11 to UTC+11, WIB, WITA and WIT included, so the date reads back unchanged.
+ */
+export function paidDateToInstant(date: string): Date {
+  return new Date(`${date}T12:00:00.000Z`);
+}
+
+/** The calendar date (YYYY-MM-DD) of a paidAt instant in the viewer's time zone. */
+export function paidAtToLocalDate(paidAt: string): string {
+  const instant = new Date(paidAt);
+  const month = String(instant.getMonth() + 1).padStart(2, '0');
+  const day = String(instant.getDate()).padStart(2, '0');
+  return `${instant.getFullYear()}-${month}-${day}`;
+}
+
+/**
  * Column values of a status change. PAID and OVERDUE keep the date of an earlier partial
  * payment; UNPAID means nothing was paid, so it clears both dates.
  */
-export function resolvePaymentColumns(
-  request: UpdatePaymentStatusRequest,
-  now: Date,
-): PaymentColumnsUpdate {
+export function resolvePaymentColumns(request: UpdatePaymentStatusRequest): PaymentColumnsUpdate {
   switch (request.paymentStatus) {
     case 'UNPAID':
       return { paymentStatus: 'UNPAID', paidAt: null, partialPaidAt: null };
@@ -53,7 +68,7 @@ export function resolvePaymentColumns(
         partialPaidAt: new Date(`${request.partialPaidAt}T00:00:00.000Z`),
       };
     case 'PAID':
-      return { paymentStatus: 'PAID', paidAt: now };
+      return { paymentStatus: 'PAID', paidAt: paidDateToInstant(request.paidAt) };
     case 'OVERDUE':
       return { paymentStatus: 'OVERDUE', paidAt: null };
     default: {
@@ -92,28 +107,49 @@ export function ledgerBodyState(loading: boolean, rowCount: number): LedgerBodyS
   return loading ? 'skeleton' : 'empty';
 }
 
-/** The open "tanggal bayar masuk" form, pinned to the paymentVersion it was opened at. */
-export type PartialDateForm = { date: string; baseVersion: number };
+/** The statuses saved together with a date the admin picks. */
+export type DatedPaymentStatus = Extract<PaymentStatus, 'PARTIAL' | 'PAID'>;
+
+/**
+ * The open payment date form ("tanggal bayar masuk" for PARTIAL, "tanggal lunas" for PAID),
+ * pinned to the paymentVersion it was opened at.
+ */
+export type PaymentDateForm = { status: DatedPaymentStatus; date: string; baseVersion: number };
 
 export type StatusSelection =
   | { kind: 'none' }
-  | { kind: 'openDateForm'; form: PartialDateForm }
+  | { kind: 'openDateForm'; form: PaymentDateForm }
   | { kind: 'submit'; request: UpdatePaymentStatusRequest };
 
-export function startPartialDateEdit(payment: PaymentState): PartialDateForm {
-  return { date: payment.partialPaidAt ?? '', baseVersion: payment.paymentVersion };
+/**
+ * Opens the date form for `status`, prefilled with the date already stored for it. A new PAID
+ * date starts at `today`, the usual case, so marking an invoice paid stays one click on Simpan.
+ */
+export function startPaymentDateEdit(
+  payment: PaymentState,
+  status: DatedPaymentStatus,
+  today: string,
+): PaymentDateForm {
+  const date =
+    status === 'PARTIAL'
+      ? (payment.partialPaidAt ?? '')
+      : payment.paymentStatus === 'PAID'
+        ? paidAtToLocalDate(payment.paidAt)
+        : today;
+  return { status, date, baseVersion: payment.paymentVersion };
 }
 
 /** What picking `selected` in a row's status dropdown does. */
 export function decideStatusSelection(
   payment: PaymentState,
   selected: PaymentStatus,
+  today: string,
 ): StatusSelection {
-  if (selected === 'PARTIAL') {
-    return { kind: 'openDateForm', form: startPartialDateEdit(payment) };
-  }
   if (selected === payment.paymentStatus) {
     return { kind: 'none' };
+  }
+  if (selected === 'PARTIAL' || selected === 'PAID') {
+    return { kind: 'openDateForm', form: startPaymentDateEdit(payment, selected, today) };
   }
   return {
     kind: 'submit',
@@ -122,9 +158,24 @@ export function decideStatusSelection(
 }
 
 /**
+ * The earliest date the form accepts: an invoice cannot be paid off before its partial payment
+ * came in.
+ */
+export function earliestPaymentDate(form: PaymentDateForm, payment: PaymentState): string | null {
+  return form.status === 'PAID' ? payment.partialPaidAt : null;
+}
+
+/** Whether the form's date may be saved: filled, not after today and not before `min`. */
+export function isPaymentDateSavable(date: string, today: string, min: string | null): boolean {
+  return date !== '' && date <= today && (min === null || date >= min);
+}
+
+/**
  * Saves the form with the version it was opened at: if another admin changed the status while
  * the form was open, the server answers 409 instead of silently overwriting that change.
  */
-export function partialPaymentRequest(form: PartialDateForm): UpdatePaymentStatusRequest {
-  return { paymentStatus: 'PARTIAL', partialPaidAt: form.date, paymentVersion: form.baseVersion };
+export function paymentDateRequest(form: PaymentDateForm): UpdatePaymentStatusRequest {
+  return form.status === 'PARTIAL'
+    ? { paymentStatus: 'PARTIAL', partialPaidAt: form.date, paymentVersion: form.baseVersion }
+    : { paymentStatus: 'PAID', paidAt: form.date, paymentVersion: form.baseVersion };
 }
