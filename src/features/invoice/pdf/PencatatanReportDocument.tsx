@@ -3,6 +3,7 @@ import { Document, Page, StyleSheet, Text, View } from '@react-pdf/renderer';
 import { ensurePdfFontsRegistered } from './fonts';
 import { summarizeCustomerRecap, type CustomerRecapEntry } from '../logic/customerRecap';
 import { computePencatatanTotals, type PencatatanRow } from '../logic/pencatatan';
+import type { ReportBankAccount } from '../logic/reportBankAccounts';
 import {
   CELL_PADDING_EM,
   DETAIL_HEADERS,
@@ -27,6 +28,8 @@ export type PencatatanReportProps = {
   taxLabel: string;
   /** Printed after the invoice table when the report is filtered by a payment status. */
   customerRecap?: CustomerRecapEntry[];
+  /** Accounts printed at the bottom left under the totals; none on an unfiltered report. */
+  bankAccounts?: ReportBankAccount[];
 };
 
 const TABLE_OUTER_BORDER_PT = 0.75;
@@ -259,6 +262,42 @@ function renderCustomerRecap(groups: CustomerRecapEntry[], taxLabel: string): Re
   );
 }
 
+const bankStyles = StyleSheet.create({
+  box: {
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    borderWidth: 0.75,
+    borderColor: HEADER_BORDER_COLOR,
+    paddingHorizontal: 5,
+    paddingVertical: 3,
+  },
+  title: { fontSize: 7.5, fontWeight: 'bold', marginBottom: 1.5 },
+  line: { flexDirection: 'row' },
+  label: { fontSize: 7.5, width: 62 },
+  value: { fontSize: 7.5 },
+  accountNumber: { fontSize: 7.5, fontWeight: 'bold' },
+});
+
+/** The bank accounts under the totals; called inline so it stays part of one element tree. */
+function renderBankAccounts(accounts: ReportBankAccount[]): React.ReactElement {
+  const labelled = accounts.length > 1;
+  return (
+    <View style={bankStyles.box} wrap={false}>
+      <Text style={bankStyles.title}>PEMBAYARAN DITRANSFER KE</Text>
+      {accounts.map(({ label, bank }) => (
+        <View key={label} style={bankStyles.line}>
+          <Text style={bankStyles.label}>{labelled ? `Rek. ${label}` : 'No. Rekening'}</Text>
+          <Text style={bankStyles.value}>
+            {`: ${bank.bankName} — `}
+            <Text style={bankStyles.accountNumber}>{bank.accountNumber}</Text>
+            {` a.n. ${bank.accountName}`}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 function valueKey(column: ValueColumn): string {
   return column.kind === 'fee' ? `fee:${column.label}` : column.kind;
 }
@@ -271,6 +310,7 @@ export function PencatatanReportDocument({
   periodLabel,
   taxLabel,
   customerRecap,
+  bankAccounts,
 }: PencatatanReportProps) {
   ensurePdfFontsRegistered();
 
@@ -458,6 +498,8 @@ export function PencatatanReportDocument({
             ))}
           </View>
         </View>
+
+        {bankAccounts && bankAccounts.length > 0 ? renderBankAccounts(bankAccounts) : null}
       </Page>
     </Document>
   );

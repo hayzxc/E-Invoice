@@ -1,5 +1,6 @@
 import { isValidElement, type ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
+import { NON_PPN_DEFAULT_BANK, PPN_DEFAULT_BANK } from '../constants';
 import type { CustomerRecapEntry } from '../logic/customerRecap';
 import { INITIAL_PAYMENT_STATE } from '../logic/paymentStatus';
 import type { PencatatanRow } from '../logic/pencatatan';
@@ -112,5 +113,40 @@ describe('PencatatanReportDocument customer recap', () => {
     const firstInvoiceRowAt = text.indexOf('WO-1');
     expect(recapAt).toBeGreaterThanOrEqual(0);
     expect(firstInvoiceRowAt).toBeGreaterThan(recapAt);
+  });
+});
+
+describe('PencatatanReportDocument bank accounts', () => {
+  it('prints no account when none is given (download semua)', () => {
+    expect(textOf(baseProps)).not.toContain('PEMBAYARAN DITRANSFER KE');
+    expect(textOf({ ...baseProps, bankAccounts: [] })).not.toContain('PEMBAYARAN DITRANSFER KE');
+  });
+
+  it('prints the one account of the report after the TOTAL row', () => {
+    const text = textOf({
+      ...baseProps,
+      bankAccounts: [{ label: 'Non-PPN', bank: NON_PPN_DEFAULT_BANK }],
+    });
+
+    expect(text).toContain('PEMBAYARAN DITRANSFER KE');
+    expect(text).toContain(`No. Rekening: ${NON_PPN_DEFAULT_BANK.bankName}`);
+    expect(text).toContain(NON_PPN_DEFAULT_BANK.accountNumber);
+    expect(text).toContain(`a.n. ${NON_PPN_DEFAULT_BANK.accountName}`);
+    expect(text.indexOf('PEMBAYARAN DITRANSFER KE')).toBeGreaterThan(text.lastIndexOf('TOTAL'));
+  });
+
+  it('labels each account when the report mixes PPN and non-PPN invoices', () => {
+    const text = textOf({
+      ...baseProps,
+      bankAccounts: [
+        { label: 'PPN', bank: PPN_DEFAULT_BANK },
+        { label: 'Non-PPN', bank: NON_PPN_DEFAULT_BANK },
+      ],
+    });
+
+    expect(text).toContain(`Rek. PPN: ${PPN_DEFAULT_BANK.bankName}`);
+    expect(text).toContain(PPN_DEFAULT_BANK.accountNumber);
+    expect(text).toContain(`Rek. Non-PPN: ${NON_PPN_DEFAULT_BANK.bankName}`);
+    expect(text).toContain(NON_PPN_DEFAULT_BANK.accountNumber);
   });
 });

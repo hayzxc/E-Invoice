@@ -64,6 +64,7 @@ import {
   keepNewerPayment,
   ledgerBodyState,
 } from '../logic/paymentStatus';
+import { reportBankAccounts } from '../logic/reportBankAccounts';
 import { MAX_INVOICE_PAGE_SIZE, type UpdatePaymentStatusRequest } from '../schema';
 
 const PAGE_SIZE = 50;
@@ -580,6 +581,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
         periodLabel: formatPeriodLabel(period),
         taxLabel,
         customerRecap: exportRecap?.groups,
+        bankAccounts: reportBankAccounts(exportRows, filters),
       });
     } catch (err) {
       if (err instanceof SessionExpiredError) {
