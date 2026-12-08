@@ -1,5 +1,5 @@
 import { PrismaPg } from '@prisma/adapter-pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient, type Prisma } from '@/generated/prisma/client';
 import { ALPHA_AGRO_SAMPLE } from '../samples';
 import type { CreateInvoiceRequest, PatchInvoiceMetadata, ReviseInvoiceRequest } from '../schema';
@@ -325,9 +325,17 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
   });
 
   beforeEach(async () => {
+    // Numbers carry the current WIB month (YYMM), so pin "today" to December 2026. Only Date is
+    // faked: the database driver keeps its real timers.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-08T03:00:00.000Z'));
     await db.invoice.deleteMany();
     await db.invoiceSequence.deleteMany();
     await db.fieldMemory.deleteMany();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   function draft(overrides: Partial<InvoiceDraft> = {}): InvoiceDraft {
@@ -420,7 +428,7 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
       expect(await db.invoice.count()).toBe(10);
     });
 
-    it('continues the sequence across months instead of resetting', async () => {
+    it('takes the month prefix from today, not from the invoice date', async () => {
       const november = await create({
         draft: draft({ invoiceDate: '2026-11-30' }),
       });
@@ -430,6 +438,19 @@ describe.skipIf(!testDatabaseUrl)('invoiceService against PostgreSQL', () => {
 
       expect(november.assignedInvoiceNumber).toBe('26125001');
       expect(december.assignedInvoiceNumber).toBe('26125002');
+    });
+
+    it('restarts both sequences under the new YYMM prefix when the month changes', async () => {
+      await create({ draft: draft({ ppnEnabled: true }) });
+      await create({ draft: draft({ ppnEnabled: false }) });
+
+      vi.setSystemTime(new Date('2026-12-31T18:30:00.000Z')); // 1 Jan 2027 01:30 WIB
+      const ppn = await create({ draft: draft({ ppnEnabled: true }) });
+      const nonPpn = await create({ draft: draft({ ppnEnabled: false }) });
+
+      expect(ppn.assignedInvoiceNumber).toBe('27010001');
+      expect(nonPpn.assignedInvoiceNumber).toBe('27015001');
+      expect(await previewNextInvoiceNumber(db, true)).toBe('27010002');
     });
 
     it('skips numbers already present in the archive instead of overwriting them', async () => {

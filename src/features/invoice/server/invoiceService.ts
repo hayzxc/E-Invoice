@@ -4,6 +4,7 @@ import {
   DEFAULT_SEQUENCE_SEEDS,
   allocateInvoiceNumber,
   sequenceIdForTax,
+  sequenceWindow,
   type InvoiceSequenceKind,
   type SequenceState,
 } from '../logic/numerator';
@@ -193,7 +194,6 @@ async function isInvoiceNumberTaken(db: Prisma.TransactionClient, invoiceNumber:
   return existing !== null;
 }
 
-/** Suggests the next free number of the PPN or Non-PPN sequence without consuming it. */
 // Runs after the invoice committed and never fails the save: the directory is only autocomplete.
 async function rememberFieldValues(db: PrismaClient, draft: InvoiceDraft): Promise<void> {
   try {
@@ -203,6 +203,10 @@ async function rememberFieldValues(db: PrismaClient, draft: InvoiceDraft): Promi
   }
 }
 
+/**
+ * Suggests the next free number of the PPN or Non-PPN sequence without consuming it. The month
+ * prefix follows today's WIB date, never the invoice date.
+ */
 export async function previewNextInvoiceNumber(
   db: PrismaClient,
   ppnEnabled: boolean,
@@ -210,7 +214,11 @@ export async function previewNextInvoiceNumber(
   const sequenceId = sequenceIdForTax(ppnEnabled);
   await ensureSequenceRow(db, sequenceId);
   const sequence = await db.invoiceSequence.findUniqueOrThrow({ where: { id: sequenceId } });
-  const allocated = await allocateInvoiceNumber(sequence, (n) => isInvoiceNumberTaken(db, n));
+  const allocated = await allocateInvoiceNumber(
+    sequence,
+    sequenceWindow(sequenceId, new Date()),
+    (n) => isInvoiceNumberTaken(db, n),
+  );
   return allocated.invoiceNumber;
 }
 
@@ -241,6 +249,7 @@ async function allocateAndCreate(
         const sequence = await lockSequence(tx, sequenceId);
         const allocated = await allocateInvoiceNumber(
           sequence,
+          sequenceWindow(sequenceId, new Date()),
           (n) => isInvoiceNumberTaken(tx, n),
           input.previewedInvoiceNumber,
         );
