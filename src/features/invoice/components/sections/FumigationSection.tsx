@@ -64,9 +64,9 @@ export function FumigationSection({
         </div>
 
         <div>
-          <FieldLabel htmlFor="fumigationPlace">Lokasi</FieldLabel>
+          <FieldLabel htmlFor="fumigationPlace">Lokasi (opsional)</FieldLabel>
           <select id="fumigationPlace" className={inputClassName} {...register('fumigationPlace')}>
-            <option value="">-- Pilih lokasi --</option>
+            <option value="">-- Tanpa lokasi (tidak dicetak) --</option>
             {FUMIGATION_PLACE_OPTIONS.map((place) => (
               <option key={place} value={place}>
                 {place}

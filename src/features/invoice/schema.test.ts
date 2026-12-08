@@ -30,6 +30,11 @@ describe('invoiceSchema', () => {
     expect(result.success).toBe(true);
   });
 
+  it('accepts a fumigation invoice without a depot location', () => {
+    const result = invoiceSchema.safeParse({ ...ALPHA_AGRO_SAMPLE, fumigationPlace: '' });
+    expect(result.success).toBe(true);
+  });
+
   it('accepts LCL Binakarya sample with decimal quantity', () => {
     const result = invoiceSchema.safeParse(LCL_BINAKARYA_SAMPLE);
     expect(result.success).toBe(true);

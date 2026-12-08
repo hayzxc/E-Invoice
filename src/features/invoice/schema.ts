@@ -166,14 +166,6 @@ function refineInvoiceDraft(
     });
   }
 
-  if (draft.templateType !== 'pallets' && draft.fumigationPlace.trim().length === 0) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['fumigationPlace'],
-      message: 'Lokasi depo fumigasi belum dipilih',
-    });
-  }
-
   const totals = computeTotals(draft);
   const outOfRange =
     Math.abs(totals.taxableSubtotal) > MONEY_LIMIT ||

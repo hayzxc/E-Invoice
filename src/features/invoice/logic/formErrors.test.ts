@@ -46,19 +46,9 @@ describe('collectFormErrors', () => {
     ]);
   });
 
-  it('reports an unselected depot location for a fumigation invoice', async () => {
+  it('does not ask for a depot on a fumigation invoice either, because it is optional', async () => {
     const draft = sampleDraft({ fumigationPlace: '' });
-    const items = collectFormErrors(await resolveErrors(draft), draft);
-
-    expect(items).toEqual([
-      {
-        key: 'fumigationPlace',
-        section: 'Fumigasi',
-        label: 'Lokasi depo',
-        message: 'Lokasi depo fumigasi belum dipilih',
-        targetId: 'fumigationPlace',
-      },
-    ]);
+    expect(collectFormErrors(await resolveErrors(draft), draft)).toEqual([]);
   });
 
   it('lists several problems in the order the fields appear on screen', async () => {
@@ -71,11 +61,10 @@ describe('collectFormErrors', () => {
     expect(items.map((item) => item.key)).toEqual([
       'invoicePlace',
       'messrs',
-      'fumigationPlace',
       'lines.0.description',
       'lines.0.unitPrice',
     ]);
-    expect(items[3]?.label).toBe('Baris 1 · Deskripsi');
+    expect(items[2]?.label).toBe('Baris 1 · Deskripsi');
   });
 
   it('reports an empty fee list against the add-row button', async () => {
