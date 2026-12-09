@@ -16,7 +16,8 @@
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",
     "db:studio": "prisma studio",
-    "admin": "node scripts/manage-admin.mjs"
+    "admin": "node scripts/manage-admin.mjs",
+    "recover-invoice": "node scripts/recover-deleted-invoice.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.0.1",

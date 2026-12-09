@@ -28,6 +28,20 @@ npm run admin -- list
 - Jangan pernah menyimpan token, sesi, atau kredensial autentikasi di `localStorage`, `sessionStorage`, atau kode frontend; sesi diverifikasi sepenuhnya di server melalui cookie `HttpOnly`.
 - Produksi wajib HTTPS. Di balik reverse proxy dengan origin publik berbeda, set `APP_ORIGIN` (lihat `.env.example`).
 
+### Memulihkan Invoice yang Terhapus
+
+Aplikasi menghapus invoice secara permanen, tetapi Postgres masih menyimpan baris yang dihapus di disk sampai `VACUUM` (termasuk autovacuum) membersihkannya. Jalankan secepat mungkin setelah penghapusan diketahui. Script membaca `DATABASE_URL` dari `.env`; untuk DB produksi set `DATABASE_URL` ke URL produksi, dan role-nya harus superuser (memakai ekstensi `pageinspect`).
+
+```bash
+npm run recover-invoice -- find <nomor-invoice>                       # daftar versi di disk: aktif / dihapus / versi lama
+npm run recover-invoice -- dump <nomor-invoice> <file.json> [<hal>,<slot>]  # simpan versi terhapus ke file
+npm run recover-invoice -- restore <file.json>                        # masukkan kembali (id, nomor, waktu sama persis)
+```
+
+- `find` dan `dump` hanya membaca: ekstensi `pageinspect` dibuat di dalam transaksi yang selalu di-ROLLBACK, jadi tidak tertinggal di database.
+- `restore` menolak bila id invoice masih ada, dan baru COMMIT setelah semua kolom terbaca sama dengan file.
+- File hasil `dump` berisi data bisnis invoice: jangan di-commit.
+
 ### Perintah Verifikasi
 
 - `npm test` — menjalankan unit test & snapshot test (Vitest)
