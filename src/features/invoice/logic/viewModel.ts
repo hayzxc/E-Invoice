@@ -112,6 +112,7 @@ export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): In
   };
 
   pushTextRow('referenceNumber', draft.referenceNumber);
+  pushTextRow('identityNumber', draft.identityNumber ?? '');
 
   if (consignmentText) {
     detailRows.push({

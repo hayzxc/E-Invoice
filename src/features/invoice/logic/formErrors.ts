@@ -31,6 +31,11 @@ const FIELD_INFO: Record<string, FieldInfo> = {
     label: 'Nomor referensi',
     targetId: 'referenceNumber',
   },
+  identityNumber: {
+    section: 'Pengiriman',
+    label: 'Identity number',
+    targetId: 'identityNumber',
+  },
   containerCount: {
     section: 'Pengiriman',
     label: 'Jumlah kontainer',

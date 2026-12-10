@@ -20,6 +20,7 @@ export const storedDraftSchema = z.object({
   invoicePlace: z.string(),
   messrs: z.array(z.string()),
   referenceNumber: z.string(),
+  identityNumber: z.string().optional(),
   containerCount: z.number().int(),
   containerSize: z.string(),
   extraContainers: z

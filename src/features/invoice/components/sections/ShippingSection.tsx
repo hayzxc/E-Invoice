@@ -92,6 +92,18 @@ export function ShippingSection({
             />
             <FieldError message={errors.referenceNumber?.message} />
           </div>
+
+          <div className="sm:col-start-2">
+            <FieldLabel htmlFor="identityNumber">Identity number (opsional)</FieldLabel>
+            <input
+              id="identityNumber"
+              type="text"
+              placeholder="Nomor khusus dari customer"
+              className={inputClassName}
+              {...register('identityNumber')}
+            />
+            <FieldError message={errors.identityNumber?.message} />
+          </div>
         </div>
 
         <div>
@@ -182,6 +194,18 @@ export function ShippingSection({
             <FieldError message={errors.containerCount?.message} />
           </div>
         ) : null}
+
+        <div className="sm:col-start-1">
+          <FieldLabel htmlFor="identityNumber">Identity number (opsional)</FieldLabel>
+          <input
+            id="identityNumber"
+            type="text"
+            placeholder="Nomor khusus dari customer"
+            className={inputClassName}
+            {...register('identityNumber')}
+          />
+          <FieldError message={errors.identityNumber?.message} />
+        </div>
       </div>
 
       <div>

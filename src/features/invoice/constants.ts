@@ -11,6 +11,7 @@ export const TERBILANG_STYLE = {
 export const TEMPLATE_LABELS = {
   messrs: 'Messrs .',
   referenceNumber: 'REFERENCE NUMBER',
+  identityNumber: 'IDENTITY NUMBER',
   consignment: 'CONSIGMENT',
   containerSeal: 'CONTAINER / SEAL NUMBER',
   shipper: 'SHIPPER',

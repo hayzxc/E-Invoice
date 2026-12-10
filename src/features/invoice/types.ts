@@ -30,6 +30,8 @@ export type InvoiceDraft = {
   invoicePlace: string;
   messrs: string[];
   referenceNumber: string;
+  /** Free-text marker a customer asks for; printed below the reference number when filled. */
+  identityNumber?: string;
   containerCount: number;
   containerSize: string;
   extraContainers?: ContainerEntry[];

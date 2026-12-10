@@ -80,6 +80,8 @@ const invoiceDraftObjectSchema = z.object({
       message: 'Baris pertama Messrs wajib diisi',
     }),
   referenceNumber: z.string().trim().max(20, 'Nomor referensi maksimal 20 karakter'),
+  // Any letters, digits or symbols the customer asks for; only capped so it prints on one line.
+  identityNumber: z.string().trim().max(50, 'Identity number maksimal 50 karakter').optional(),
   containerCount: z
     .number({ invalid_type_error: 'Jumlah kontainer harus berupa angka bulat' })
     .int('Jumlah kontainer harus berupa angka bulat')

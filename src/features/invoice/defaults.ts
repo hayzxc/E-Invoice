@@ -65,6 +65,7 @@ export function createEmptyDraft(
     invoicePlace: DEFAULT_INVOICE_PLACE,
     messrs: [''],
     referenceNumber: '',
+    identityNumber: '',
     containerCount: 1,
     containerSize: '20',
     consignmentOverride: '',

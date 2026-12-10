@@ -30,6 +30,21 @@ describe('invoiceSchema', () => {
     expect(result.success).toBe(true);
   });
 
+  it('accepts any free-text identity number, or none at all', () => {
+    for (const identityNumber of [undefined, '', 'ID 123/AB-x.9', '  no. khusus #7  ']) {
+      expect(invoiceSchema.safeParse({ ...ALPHA_AGRO_SAMPLE, identityNumber }).success).toBe(true);
+    }
+  });
+
+  it('keeps the identity number on one printed line', () => {
+    const result = invoiceSchema.safeParse({
+      ...ALPHA_AGRO_SAMPLE,
+      identityNumber: 'A'.repeat(51),
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(['identityNumber']);
+  });
+
   it('accepts a fumigation invoice without a depot location', () => {
     const result = invoiceSchema.safeParse({ ...ALPHA_AGRO_SAMPLE, fumigationPlace: '' });
     expect(result.success).toBe(true);

@@ -325,3 +325,33 @@ describe('buildInvoiceView bulk quantity text', () => {
     expect(bulkRow(0.25)).toMatchObject({ qtyText: '0.25' });
   });
 });
+
+describe('buildInvoiceView identity number', () => {
+  const settings = createDefaultSettings();
+  const keysOf = (draft: InvoiceDraft) =>
+    buildInvoiceView(draft, settings).detailRows.map((row) => row.key);
+
+  it('prints the identity number right below the reference number', () => {
+    const view = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, identityNumber: ' ID-77/ab x ' },
+      settings,
+    );
+    const keys = view.detailRows.map((row) => row.key);
+    expect(keys.indexOf('identityNumber')).toBe(keys.indexOf('referenceNumber') + 1);
+    expect(view.detailRows[keys.indexOf('identityNumber')]).toEqual(
+      expect.objectContaining({ label: 'IDENTITY NUMBER', valueLines: ['ID-77/ab x'] }),
+    );
+  });
+
+  it('prints the identity number on a Pallets invoice without a reference number', () => {
+    expect(keysOf({ ...PALLETS_INDOKOM_SAMPLE, identityNumber: 'PO 123' })[0]).toBe(
+      'identityNumber',
+    );
+  });
+
+  it('leaves the row out when the identity number is blank or missing', () => {
+    expect(keysOf({ ...ALPHA_AGRO_SAMPLE, identityNumber: '  ' })).not.toContain('identityNumber');
+    const { identityNumber: _unused, ...legacy } = { ...ALPHA_AGRO_SAMPLE, identityNumber: '' };
+    expect(keysOf(legacy)).not.toContain('identityNumber');
+  });
+});
