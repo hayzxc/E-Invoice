@@ -39,17 +39,44 @@ describe('totals & PPN calculations (C1-C13)', () => {
     expect(res.grandTotal).toBe(24_797_500);
   });
 
-  it('PPh 22 memotong 2% dari subtotal sebelum PPN termasuk baris non-taxable', () => {
+  it('PPh 22 tidak memotong baris non-taxable yang dicetak di bawah PPN dan PPh', () => {
     const res = computeTotals({
       ...ARSANTA_CAFAM_SAMPLE,
       pphEnabled: true,
       pphRateBps: 200,
     });
-    // taxableSubtotal = 11.838.850, nonTaxableSubtotal = 500.000, subtotal sebelum PPN = 12.338.850
-    // PPh 22 2% of 12.338.850 = 246.777; PPN 11% of 11.838.850 = 1.302.274
-    expect(res.pphAmount).toBe(246_777);
+    // taxableSubtotal = 11.838.850, nonTaxableSubtotal = 500.000 (printed below PPh and PPN)
+    // PPh 22 2% of 11.838.850 = 236.777; PPN 11% of 11.838.850 = 1.302.274
+    expect(res.pphAmount).toBe(236_777);
     expect(res.ppnAmount).toBe(1_302_274);
-    expect(res.grandTotal).toBe(12_338_850 - 246_777 + 1_302_274);
+    expect(res.grandTotal).toBe(12_338_850 - 236_777 + 1_302_274);
+  });
+
+  it('Invoice 26120069: Jasa Phyto di bawah PPN tidak ikut dipotong PPh 22', () => {
+    const line = (id: string, unitPrice: number, taxable: boolean) => ({
+      id,
+      description: id,
+      showQty: false,
+      quantity: 1,
+      unitLabel: '',
+      unitPrice,
+      taxable,
+    });
+    const res = computeTotals({
+      ppnEnabled: true,
+      ppnRateBps: 1100,
+      pphEnabled: true,
+      pphRateBps: 200,
+      lines: [
+        line('fumigation', 760_000, true),
+        line('certs', 900_000, true),
+        line('phyto', 980_100, false),
+      ],
+    });
+    // PPh 22 2% of 1.660.000 = 33.200; PPN 11% of 1.660.000 = 182.600
+    expect(res.pphAmount).toBe(33_200);
+    expect(res.ppnAmount).toBe(182_600);
+    expect(res.grandTotal).toBe(2_640_100 - 33_200 + 182_600);
   });
 
   it('PPh 22 memotong 2% saat PPN nonaktif', () => {

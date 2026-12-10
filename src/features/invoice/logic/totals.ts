@@ -39,9 +39,9 @@ export function computeTotals(
 
   const hasTaxableBase = draft.lines.some((line) => line.taxable) && taxableSubtotal !== 0;
   const ppnAmount = hasTaxableBase ? roundedPercentOf(taxableSubtotal, draft.ppnRateBps) : 0;
-  const subtotalBeforePpn = taxableSubtotal + nonTaxableSubtotal;
-  const pphAmount = pphEnabled ? roundedPercentOf(subtotalBeforePpn, pphRateBps) : 0;
-  const grandTotal = subtotalBeforePpn - pphAmount + ppnAmount;
+  // Non-taxable lines print below the PPh and PPN rows, so neither tax is computed on them.
+  const pphAmount = pphEnabled ? roundedPercentOf(taxableSubtotal, pphRateBps) : 0;
+  const grandTotal = taxableSubtotal + nonTaxableSubtotal - pphAmount + ppnAmount;
 
   return {
     lineAmounts,
