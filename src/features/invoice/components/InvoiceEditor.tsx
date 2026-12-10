@@ -812,6 +812,7 @@ export function InvoiceEditor({
               containerSize={watchedDraft.containerSize}
               extraContainers={watchedDraft.extraContainers ?? []}
               consignmentOverride={watchedDraft.consignmentOverride}
+              containerSealNumber={watchedDraft.containerSealNumber}
               deliveryDate={watchedDraft.deliveryDate ?? ''}
               onSessionExpired={handleSessionExpired}
             />

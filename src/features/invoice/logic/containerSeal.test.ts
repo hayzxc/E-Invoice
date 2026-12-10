@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   CONTAINER_SEAL_GRID_LINE_MAX,
   CONTAINER_SEAL_MAX_LINES,
+  containerSealEntries,
   containerSealGrid,
+  containerSealLineLimit,
   containerSealIssue,
+  joinContainerSealEntries,
+  splitContainerSealInput,
 } from './containerSeal';
 
 const entries = (count: number) => Array.from({ length: count }, (_, i) => `C${i + 1}`);
@@ -42,6 +46,44 @@ describe('containerSealGrid', () => {
     const blocks = containerSealGrid(` C1 \n\nC2\nC3\n\nC4\nC5\nC6\n`);
 
     expect(blocks?.[0]?.[0]).toEqual(['C1', 'C6', '']);
+  });
+});
+
+describe('containerSealEntries / joinContainerSealEntries', () => {
+  it('reads one entry per line, without blank lines or surrounding spaces', () => {
+    expect(containerSealEntries(' TLLU4037508/0097846 \n\nTCNU2158890, CSGU2254471\n')).toEqual([
+      'TLLU4037508/0097846',
+      'TCNU2158890, CSGU2254471',
+    ]);
+    expect(containerSealEntries('')).toEqual([]);
+  });
+
+  it('writes the entries back one per line', () => {
+    expect(joinContainerSealEntries(['C1', 'C2'])).toBe('C1\nC2');
+    expect(joinContainerSealEntries([])).toBe('');
+  });
+});
+
+describe('splitContainerSealInput', () => {
+  it('splits typed or pasted text at new lines, commas, semicolons and tabs', () => {
+    expect(splitContainerSealInput('C1, C2;C3\tC4\r\nC5\n\n')).toEqual([
+      'C1',
+      'C2',
+      'C3',
+      'C4',
+      'C5',
+    ]);
+  });
+
+  it('keeps spaces inside an entry', () => {
+    expect(splitContainerSealInput('TLLU4037508 / 0097846')).toEqual(['TLLU4037508 / 0097846']);
+  });
+});
+
+describe('containerSealLineLimit', () => {
+  it('allows 100 characters up to 5 entries and 30 once they print in columns', () => {
+    expect(containerSealLineLimit(5)).toBe(100);
+    expect(containerSealLineLimit(6)).toBe(CONTAINER_SEAL_GRID_LINE_MAX);
   });
 });
 

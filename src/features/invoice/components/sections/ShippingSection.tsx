@@ -6,6 +6,7 @@ import type { FieldErrors, UseFormRegister, UseFormSetValue } from 'react-hook-f
 import { buildConsignmentText } from '../../logic/codes';
 import { formatShortDate } from '../../logic/dates';
 import type { ContainerEntry, InvoiceDraft, InvoiceTemplateType } from '../../types';
+import { ContainerSealInput } from '../ContainerSealInput';
 import { MemoryCombobox } from '../MemoryCombobox';
 import {
   FieldError,
@@ -27,6 +28,7 @@ export function ShippingSection({
   containerSize,
   extraContainers = [],
   consignmentOverride,
+  containerSealNumber = '',
   deliveryDate = '',
   onSessionExpired,
 }: {
@@ -38,6 +40,7 @@ export function ShippingSection({
   containerSize: string;
   extraContainers?: ContainerEntry[];
   consignmentOverride: string;
+  containerSealNumber?: string;
   deliveryDate?: string;
   onSessionExpired: () => void;
 }) {
@@ -406,12 +409,10 @@ export function ShippingSection({
 
       <div>
         <FieldLabel htmlFor="containerSealNumber">Container / seal</FieldLabel>
-        <textarea
+        <ContainerSealInput
           id="containerSealNumber"
-          rows={5}
-          placeholder="WHSU2443494/WHA1859629"
-          className={textareaClassName}
-          {...register('containerSealNumber')}
+          value={containerSealNumber}
+          onChange={(next) => setValue('containerSealNumber', next, selectOptions)}
         />
         <FieldError message={errors.containerSealNumber?.message} />
       </div>

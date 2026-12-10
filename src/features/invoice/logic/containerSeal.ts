@@ -17,10 +17,34 @@ function rawLines(text: string): string[] {
 }
 
 /** The entries, without blank lines or surrounding spaces. */
-function containerSealEntries(text: string): string[] {
+export function containerSealEntries(text: string): string[] {
   return rawLines(text)
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+/** The stored text for a list of entries: one entry per line. */
+export function joinContainerSealEntries(entries: string[]): string {
+  return entries.join('\n');
+}
+
+/**
+ * Entries typed or pasted into the container input: new lines, commas, semicolons and tabs (a
+ * column copied from a spreadsheet) separate them. Spaces do not, as an entry such as
+ * "TLLU4037508 / 0097846" may hold them.
+ */
+export function splitContainerSealInput(raw: string): string[] {
+  return raw
+    .split(/[\r\n,;\t]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+/** Longest allowed entry for a list of `entryCount` entries (see containerSealIssue). */
+export function containerSealLineLimit(entryCount: number): number {
+  return entryCount > CONTAINER_SEAL_ROWS_PER_COLUMN
+    ? CONTAINER_SEAL_GRID_LINE_MAX
+    : CONTAINER_SEAL_WIDE_LINE_MAX;
 }
 
 /**
