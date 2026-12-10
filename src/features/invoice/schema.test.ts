@@ -9,9 +9,13 @@ import { createDefaultSettings } from './defaults';
 import {
   appSettingsSchema,
   createInvoiceRequestSchema,
+  feeTemplateInputSchema,
+  importFeeTemplatesRequestSchema,
+  MAX_FEE_TEMPLATES_PER_USER,
   invoiceSchema,
   listInvoicesQuerySchema,
   reviseInvoiceRequestSchema,
+  saveFeeTemplateRequestSchema,
 } from './schema';
 
 describe('invoiceSchema', () => {
@@ -309,5 +313,66 @@ describe('appSettingsSchema', () => {
     expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: 20 }).success).toBe(true);
     expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: -1 }).success).toBe(false);
     expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: 21 }).success).toBe(false);
+  });
+});
+
+describe('feeTemplateInputSchema', () => {
+  const template = {
+    name: '  PT Indokom   Pallet ',
+    templateType: 'pallets',
+    ourFeeTitle: ' Pallet Kayu ',
+    ppnEnabled: true,
+    ppnRateBps: 1100,
+    pphEnabled: true,
+    pphRateBps: 200,
+    lines: [
+      {
+        id: 'line-1',
+        description: '',
+        showQty: false,
+        quantity: 1,
+        unitLabel: '',
+        unitPrice: 0,
+        taxable: true,
+      },
+    ],
+  };
+
+  it('collapses the name and title and keeps unfinished lines a package may hold', () => {
+    const parsed = feeTemplateInputSchema.parse(template);
+    expect(parsed.name).toBe('PT Indokom Pallet');
+    expect(parsed.ourFeeTitle).toBe('Pallet Kayu');
+    expect(parsed.lines).toEqual(template.lines);
+  });
+
+  it.each([
+    ['a blank name', { name: '   ' }],
+    ['a name over 60 characters', { name: 'A'.repeat(61) }],
+    ['an unknown invoice type', { templateType: 'lcl' }],
+    ['no lines', { lines: [] }],
+    ['more than 20 lines', { lines: Array.from({ length: 21 }, () => template.lines[0]) }],
+    ['a rate above 100%', { ppnRateBps: 10_001 }],
+  ])('rejects %s', (_label, change) => {
+    expect(feeTemplateInputSchema.safeParse({ ...template, ...change }).success).toBe(false);
+  });
+
+  it('rejects a price beyond the safe money limit', () => {
+    const lines = [{ ...template.lines[0], unitPrice: 1_000_000_000_000 }];
+    expect(feeTemplateInputSchema.safeParse({ ...template, lines }).success).toBe(false);
+  });
+
+  it('defaults a save request to not overwriting', () => {
+    expect(saveFeeTemplateRequestSchema.parse({ template }).overwrite).toBe(false);
+  });
+
+  it(`imports between 1 and ${MAX_FEE_TEMPLATES_PER_USER} packages at once`, () => {
+    const many = (n: number) => ({ templates: Array.from({ length: n }, () => template) });
+    expect(importFeeTemplatesRequestSchema.safeParse(many(0)).success).toBe(false);
+    expect(
+      importFeeTemplatesRequestSchema.safeParse(many(MAX_FEE_TEMPLATES_PER_USER)).success,
+    ).toBe(true);
+    expect(
+      importFeeTemplatesRequestSchema.safeParse(many(MAX_FEE_TEMPLATES_PER_USER + 1)).success,
+    ).toBe(false);
   });
 });

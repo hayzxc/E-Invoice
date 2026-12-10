@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';
 import { ChevronDown, FilePlus2, Loader2, Save } from 'lucide-react';
+import { DEFAULT_PPH_RATE_BPS } from '../constants';
 import {
   createDefaultSettings,
   createEmptyDraft,
@@ -13,9 +14,9 @@ import {
 } from '../defaults';
 import {
   cloneLinesWithFreshIds,
+  feeTemplateInputFromDraft,
   filterFeeTemplatesByType,
-  removeFeeTemplate,
-  upsertFeeTemplate,
+  formatImportSummary,
 } from '../logic/feeTemplates';
 import { hasFormContent, withAccountInitials } from '../logic/accountInitials';
 import { formatRupiah } from '../logic/formatRupiah';
@@ -39,10 +40,24 @@ import {
   PALLETS_INDOKOM_SAMPLE,
 } from '../samples';
 import { SessionExpiredNotice } from '@/features/auth/components/SessionExpiredNotice';
+import {
+  deleteFeeTemplateRemote,
+  importSavedTemplates,
+  saveFeeTemplateRemote,
+} from '../client/feeTemplateApi';
 import { fetchNextInvoiceNumber, loadInvoiceForRevision, saveInvoice } from '../client/invoiceApi';
-import { createInvoiceDraftSchema, invoiceSchema } from '../schema';
+import {
+  createInvoiceDraftSchema,
+  feeTemplateInputSchema,
+  invoiceSchema,
+  type FeeTemplateInput,
+} from '../schema';
 import { clearDraft, loadDraft, saveDraft } from '../storage/draftStorage';
-import { loadFeeTemplates, saveFeeTemplates } from '../storage/feeTemplateStorage';
+import {
+  hasDecidedLocalImport,
+  loadFeeTemplates,
+  markLocalImportDecided,
+} from '../storage/feeTemplateStorage';
 import { loadMessrsMemory, saveMessrsMemory } from '../storage/messrsMemoryStorage';
 import { loadSettings, saveSettings } from '../storage/settingsStorage';
 import type {
@@ -56,7 +71,9 @@ import type {
 import { AppHeader } from './AppHeader';
 import { ConfirmDialog } from './ConfirmDialog';
 import { LineItemsEditor } from './LineItemsEditor';
+import { LocalFeeTemplatesOffer } from './LocalFeeTemplatesOffer';
 import { TotalsPanel } from './TotalsPanel';
+import { useAccountFeeTemplates } from './useAccountFeeTemplates';
 import { FumigationSection } from './sections/FumigationSection';
 import { HeaderSection } from './sections/HeaderSection';
 import { MessrsSection } from './sections/MessrsSection';
@@ -98,10 +115,13 @@ function consignmentSignature(consignment: ConsignmentSyncInput): string {
 
 export function InvoiceEditor({
   defaultTemplateType = 'fumigation',
+  userId,
   userDisplayName,
   preparerInitials,
 }: {
   defaultTemplateType?: InvoiceTemplateType;
+  /** The signed-in account: its saved fee packages, and its answer to the local import offer. */
+  userId: string;
   userDisplayName: string;
   /** The signed-in user's initials; every new empty draft starts with them. */
   preparerInitials: string;
@@ -114,7 +134,6 @@ export function InvoiceEditor({
     [settings, preparerInitials],
   );
   const [messrsMemory, setMessrsMemory] = useState<MessrsMemoryEntry[]>([]);
-  const [feeTemplates, setFeeTemplates] = useState<SavedFeeTemplate[]>([]);
   const [storageAvailable, setStorageAvailable] = useState(true);
   const [savedAtText, setSavedAtText] = useState<string>('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -131,6 +150,18 @@ export function InvoiceEditor({
   const [session, setSession] = useState<EditorSession>({ mode: 'create' });
   const [sessionExpired, setSessionExpired] = useState(false);
   const handleSessionExpired = useCallback(() => setSessionExpired(true), []);
+  const {
+    templates: feeTemplates,
+    loadState: feeTemplatesLoadState,
+    reload: reloadFeeTemplates,
+  } = useAccountFeeTemplates(handleSessionExpired);
+  // Packages still kept in this browser from before they were stored per account.
+  const [localFeeTemplates, setLocalFeeTemplates] = useState<SavedFeeTemplate[]>([]);
+  const [importingLocal, setImportingLocal] = useState(false);
+  const [pendingOverwrite, setPendingOverwrite] = useState<FeeTemplateInput | null>(null);
+  const [pendingFeeTemplateDelete, setPendingFeeTemplateDelete] = useState<SavedFeeTemplate | null>(
+    null,
+  );
   // 0 until a create session needs a number preview; bumped for each new create session.
   const [numberPreviewRequest, setNumberPreviewRequest] = useState(0);
 
@@ -237,7 +268,9 @@ export function InvoiceEditor({
     const loadedSettings = loadSettings();
     setSettings(loadedSettings.settings);
     setMessrsMemory(loadMessrsMemory());
-    setFeeTemplates(loadFeeTemplates());
+    if (!hasDecidedLocalImport(userId)) {
+      setLocalFeeTemplates(loadFeeTemplates());
+    }
 
     const loadedDraft = loadDraft(
       { ...loadedSettings.settings, defaultPreparerInitials: preparerInitials },
@@ -282,8 +315,8 @@ export function InvoiceEditor({
       setSession(loaded.session);
       setToastMessage(`Mode revisi: Invoice ${loaded.session.originalInvoiceNumber} dimuat.`);
     })();
-    // preparerInitials comes from the server render, so it is fixed for this page load.
-  }, [defaultTemplateType, loadDraftIntoForm, preparerInitials]);
+    // preparerInitials and userId come from the server render, so they are fixed for this page load.
+  }, [defaultTemplateType, loadDraftIntoForm, preparerInitials, userId]);
 
   useEffect(() => {
     if (!toastMessage) {
@@ -483,46 +516,60 @@ export function InvoiceEditor({
     [activeTemplateType, settings, watchedDraft.containerSize],
   );
 
+  // Saves to the account on the server. A taken name is confirmed first (pendingOverwrite), then
+  // sent again with overwrite.
+  const submitFeeTemplate = useCallback(
+    async (input: FeeTemplateInput, overwrite: boolean) => {
+      const outcome = await saveFeeTemplateRemote(input, { overwrite });
+      switch (outcome.status) {
+        case 'created':
+        case 'updated':
+          setToastMessage(
+            `Paket rincian "${outcome.template.name}" ${
+              outcome.status === 'created' ? 'disimpan' : 'diperbarui'
+            } di akun Anda.`,
+          );
+          void reloadFeeTemplates();
+          return;
+        case 'exists':
+          setPendingOverwrite(input);
+          return;
+        case 'failed':
+          setToastMessage(outcome.message);
+          return;
+        case 'unauthenticated':
+          setSessionExpired(true);
+          return;
+      }
+    },
+    [reloadFeeTemplates],
+  );
+
   const handleSaveFeeTemplate = useCallback(
     (name: string) => {
-      const result = upsertFeeTemplate(feeTemplates, {
-        name,
-        templateType: activeTemplateType,
-        ourFeeTitle: watchedDraft.ourFeeTitle,
-        ppnEnabled: watchedDraft.ppnEnabled,
-        ppnRateBps: watchedDraft.ppnRateBps,
-        pphEnabled: Boolean(watchedDraft.pphEnabled),
-        pphRateBps: watchedDraft.pphRateBps ?? settings.pphRateBps ?? 200,
-        lines: watchedDraft.lines,
-      });
-      if (result.status === 'invalid') {
+      const parsed = feeTemplateInputSchema.safeParse(
+        feeTemplateInputFromDraft(
+          name,
+          activeTemplateType,
+          watchedDraft,
+          settings.pphRateBps ?? DEFAULT_PPH_RATE_BPS,
+        ),
+      );
+      if (!parsed.success) {
         setToastMessage('Isi nama paket dan minimal 1 baris biaya sebelum menyimpan.');
         return;
       }
-      setFeeTemplates(result.templates);
-      const ok = saveFeeTemplates(result.templates);
-      if (!ok) {
-        setToastMessage('Paket rincian biaya gagal disimpan di penyimpanan browser.');
-        return;
-      }
-      setToastMessage(
-        result.status === 'created'
-          ? `Paket rincian "${result.saved?.name}" disimpan.`
-          : `Paket rincian "${result.saved?.name}" diperbarui.`,
-      );
+      void submitFeeTemplate(parsed.data, false);
     },
-    [
-      activeTemplateType,
-      feeTemplates,
-      settings.pphRateBps,
-      watchedDraft.lines,
-      watchedDraft.ourFeeTitle,
-      watchedDraft.pphEnabled,
-      watchedDraft.pphRateBps,
-      watchedDraft.ppnEnabled,
-      watchedDraft.ppnRateBps,
-    ],
+    [activeTemplateType, settings.pphRateBps, submitFeeTemplate, watchedDraft],
   );
+
+  const handleConfirmOverwrite = useCallback(() => {
+    if (pendingOverwrite) {
+      void submitFeeTemplate(pendingOverwrite, true);
+    }
+    setPendingOverwrite(null);
+  }, [pendingOverwrite, submitFeeTemplate]);
 
   const handleApplyFeeTemplate = useCallback(
     (template: SavedFeeTemplate) => {
@@ -549,13 +596,57 @@ export function InvoiceEditor({
     [activeTemplateType, applyPpnWithDefaultBank, setValue],
   );
 
-  const handleDeleteFeeTemplate = useCallback((id: string) => {
-    setFeeTemplates((prev) => {
-      const next = removeFeeTemplate(prev, id);
-      saveFeeTemplates(next);
-      return next;
-    });
-  }, []);
+  const handleDeleteFeeTemplate = useCallback(
+    (id: string) => {
+      setPendingFeeTemplateDelete(feeTemplates.find((tpl) => tpl.id === id) ?? null);
+    },
+    [feeTemplates],
+  );
+
+  const handleConfirmFeeTemplateDelete = useCallback(async () => {
+    const template = pendingFeeTemplateDelete;
+    setPendingFeeTemplateDelete(null);
+    if (!template) {
+      return;
+    }
+    const outcome = await deleteFeeTemplateRemote(template.id);
+    if (outcome.status === 'unauthenticated') {
+      setSessionExpired(true);
+      return;
+    }
+    setToastMessage(
+      outcome.status === 'deleted'
+        ? `Paket rincian "${template.name}" dihapus.`
+        : 'Paket rincian biaya gagal dihapus. Coba lagi.',
+    );
+    void reloadFeeTemplates();
+  }, [pendingFeeTemplateDelete, reloadFeeTemplates]);
+
+  const handleImportLocalFeeTemplates = useCallback(async () => {
+    setImportingLocal(true);
+    const outcome = await importSavedTemplates(localFeeTemplates);
+    setImportingLocal(false);
+    if (outcome.status === 'unauthenticated') {
+      setSessionExpired(true);
+      return;
+    }
+    if (outcome.status === 'failed') {
+      setToastMessage('Paket di browser ini gagal diimpor. Coba lagi.');
+      return;
+    }
+    markLocalImportDecided(userId);
+    setLocalFeeTemplates([]);
+    setToastMessage(formatImportSummary(outcome, outcome.invalidCount));
+    void reloadFeeTemplates();
+  }, [localFeeTemplates, reloadFeeTemplates, userId]);
+
+  const handleSkipLocalFeeTemplates = useCallback(() => {
+    markLocalImportDecided(userId);
+    setLocalFeeTemplates([]);
+    setToastMessage(
+      'Paket di browser ini tidak diimpor. Anda tetap bisa mengimpornya dari menu Pengaturan.',
+    );
+  }, [userId]);
 
   const handleDeleteMessrsMemory = useCallback((id: string) => {
     setMessrsMemory((prev) => {
@@ -830,6 +921,15 @@ export function InvoiceEditor({
               />
             ) : null}
 
+            {localFeeTemplates.length > 0 ? (
+              <LocalFeeTemplatesOffer
+                count={localFeeTemplates.length}
+                busy={importingLocal}
+                onImport={() => void handleImportLocalFeeTemplates()}
+                onSkip={handleSkipLocalFeeTemplates}
+              />
+            ) : null}
+
             <LineItemsEditor
               templateType={activeTemplateType}
               ourFeeTitle={watchedDraft.ourFeeTitle ?? ''}
@@ -861,6 +961,8 @@ export function InvoiceEditor({
               }
               onSavePreset={handleSaveLineAsPreset}
               savedFeeTemplates={filterFeeTemplatesByType(feeTemplates, activeTemplateType)}
+              savedFeeTemplatesLoadState={feeTemplatesLoadState}
+              onRetryLoadFeeTemplates={() => void reloadFeeTemplates()}
               suggestedTemplateName={watchedDraft.messrs[0] ?? ''}
               onSaveFeeTemplate={handleSaveFeeTemplate}
               onApplyFeeTemplate={handleApplyFeeTemplate}
@@ -942,6 +1044,25 @@ export function InvoiceEditor({
           <span>Simpan</span>
         </button>
       </div>
+
+      <ConfirmDialog
+        open={pendingOverwrite !== null}
+        title="Timpa paket rincian biaya"
+        message={`Paket "${pendingOverwrite?.name ?? ''}" sudah ada. Timpa dengan rincian biaya saat ini?`}
+        confirmLabel="Timpa"
+        onConfirm={handleConfirmOverwrite}
+        onCancel={() => setPendingOverwrite(null)}
+      />
+
+      <ConfirmDialog
+        open={pendingFeeTemplateDelete !== null}
+        title="Hapus paket rincian biaya"
+        message={`Hapus paket "${pendingFeeTemplateDelete?.name ?? ''}" dari akun Anda?`}
+        confirmLabel="Hapus"
+        danger
+        onConfirm={() => void handleConfirmFeeTemplateDelete()}
+        onCancel={() => setPendingFeeTemplateDelete(null)}
+      />
 
       <ConfirmDialog
         open={pendingAction !== null}

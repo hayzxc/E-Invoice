@@ -61,4 +61,6 @@ export const STORAGE_KEYS = {
   palletsDraft: 'einvoice:draft:pallets:v1',
   settings: 'einvoice:settings:v1',
   feeTemplates: 'einvoice:fee-templates:v1',
+  /** Ids of the accounts that answered the offer to import this browser's fee packages. */
+  feeTemplatesImportDecided: 'einvoice:fee-templates:import-decided:v1',
 } as const;

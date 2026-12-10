@@ -63,6 +63,7 @@ model User {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   sessions     Session[]
+  feeTemplates FeeTemplate[]
 }
 
 // Only the SHA-256 digest of the session token is stored; the raw token lives solely
@@ -112,4 +113,22 @@ model Customer {
   name        String   @unique
   messrsLines String[]
   createdAt   DateTime @default(now())
+}
+
+// A saved fee package ("Paket rincian biaya tersimpan"), private to the account that saved it.
+// nameKey is the trimmed, whitespace-collapsed, lowercased name: one package per name and invoice
+// type for each account. content holds ourFeeTitle, the PPN/PPh switches and rates, and the lines.
+model FeeTemplate {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  templateType String
+  name         String
+  nameKey      String
+  content      Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, templateType, nameKey])
+  @@index([userId, updatedAt(sort: Desc)])
 }

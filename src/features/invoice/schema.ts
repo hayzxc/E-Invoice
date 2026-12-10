@@ -469,3 +469,50 @@ export const appSettingsSchema = z.object({
   presets: z.array(chargePresetSchema).max(30),
   palletsPresets: z.array(chargePresetSchema).max(30).optional(),
 });
+
+export const MAX_FEE_TEMPLATES_PER_USER = 50;
+export const MAX_FEE_TEMPLATE_LINES = 20;
+
+const collapsedText = (max: number) =>
+  z
+    .string()
+    .transform((value) => value.trim().replace(/\s+/g, ' '))
+    .pipe(z.string().max(max));
+
+// A saved package may hold lines the invoice form would still flag (a blank description or a
+// price yet to be filled in), so its lines are only bounded, not validated like an invoice line.
+const feeTemplateLineSchema = z.object({
+  id: z.string().min(1).max(100),
+  description: z.string().max(200),
+  showQty: z.boolean(),
+  quantity: z.number().finite().min(-1_000_000).max(1_000_000),
+  unitLabel: z.string().max(20),
+  unitPrice: z.number().int().min(-MONEY_LIMIT).max(MONEY_LIMIT),
+  taxable: z.boolean(),
+});
+
+const rateBpsSchema = z.number().int().min(0).max(10_000);
+
+export const feeTemplateInputSchema = z.object({
+  name: collapsedText(60).pipe(z.string().min(1, 'Nama paket wajib diisi')),
+  templateType: z.enum(['fumigation', 'pallets']),
+  ourFeeTitle: collapsedText(200).optional(),
+  ppnEnabled: z.boolean(),
+  ppnRateBps: rateBpsSchema.optional(),
+  pphEnabled: z.boolean(),
+  pphRateBps: rateBpsSchema.optional(),
+  lines: z.array(feeTemplateLineSchema).min(1).max(MAX_FEE_TEMPLATE_LINES),
+});
+
+export type FeeTemplateInput = z.infer<typeof feeTemplateInputSchema>;
+
+export const saveFeeTemplateRequestSchema = z.object({
+  template: feeTemplateInputSchema,
+  overwrite: z.boolean().default(false),
+});
+
+export const importFeeTemplatesRequestSchema = z.object({
+  templates: z.array(feeTemplateInputSchema).min(1).max(MAX_FEE_TEMPLATES_PER_USER),
+});
+
+export const feeTemplateIdSchema = z.string().min(1).max(64);

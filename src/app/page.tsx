@@ -9,6 +9,7 @@ export default async function HomePage() {
   const saved = await getSavedPreparerInitials(prisma, user.id);
   return (
     <InvoiceEditor
+      userId={user.id}
       userDisplayName={user.displayName}
       preparerInitials={effectivePreparerInitials(saved, user.username)}
     />

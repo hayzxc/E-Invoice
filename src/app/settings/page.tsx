@@ -9,6 +9,7 @@ export default async function SettingsPage() {
   const saved = await getSavedPreparerInitials(prisma, user.id);
   return (
     <SettingsView
+      userId={user.id}
       userDisplayName={user.displayName}
       savedPreparerInitials={saved}
       autoPreparerInitials={autoInitials(user.username)}

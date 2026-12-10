@@ -10,6 +10,7 @@ export default async function PalletsPage() {
   return (
     <InvoiceEditor
       defaultTemplateType="pallets"
+      userId={user.id}
       userDisplayName={user.displayName}
       preparerInitials={effectivePreparerInitials(saved, user.username)}
     />

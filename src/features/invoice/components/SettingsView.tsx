@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -13,18 +13,22 @@ import {
   Upload,
 } from 'lucide-react';
 import { AppHeader } from './AppHeader';
+import { ConfirmDialog } from './ConfirmDialog';
 import { FieldLabel, SectionCard, inputClassName } from './sections/FormField';
+import { useAccountFeeTemplates } from './useAccountFeeTemplates';
 import { saveMyPreparerInitials } from '@/features/auth/client/profileApi';
+import { SessionExpiredNotice } from '@/features/auth/components/SessionExpiredNotice';
 import { DEFAULT_PPH_RATE_BPS } from '../constants';
 import { createDefaultSettings } from '../defaults';
-import { removeFeeTemplate } from '../logic/feeTemplates';
+import { deleteFeeTemplateRemote, importSavedTemplates } from '../client/feeTemplateApi';
+import { formatImportSummary } from '../logic/feeTemplates';
 import { DEFAULT_PRESETS, PALLETS_PRESETS } from '../presets';
 import {
   applyFeeModuleBackupToSettings,
   parseFeeModuleBackup,
   serializeFeeModuleBackup,
 } from '../storage/feeModuleBackup';
-import { loadFeeTemplates, saveFeeTemplates } from '../storage/feeTemplateStorage';
+import { loadFeeTemplates, markLocalImportDecided } from '../storage/feeTemplateStorage';
 import { loadSettings, resetSettings, saveSettings } from '../storage/settingsStorage';
 import type { AppSettings, ChargePreset, SavedFeeTemplate } from '../types';
 
@@ -214,10 +218,13 @@ function PresetListSection({
 }
 
 export function SettingsView({
+  userId,
   userDisplayName,
   savedPreparerInitials,
   autoPreparerInitials,
 }: {
+  /** The signed-in account, owner of the saved fee packages listed here. */
+  userId: string;
   userDisplayName: string;
   /** "Inisial saya" stored on the account; null means the automatic initials are used. */
   savedPreparerInitials: string | null;
@@ -227,7 +234,19 @@ export function SettingsView({
   const [myInitialsText, setMyInitialsText] = useState(savedPreparerInitials ?? '');
   const [storedMyInitials, setStoredMyInitials] = useState(savedPreparerInitials);
   const [saving, setSaving] = useState(false);
-  const [feeTemplates, setFeeTemplates] = useState<SavedFeeTemplate[]>([]);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const handleSessionExpired = useCallback(() => setSessionExpired(true), []);
+  const {
+    templates: feeTemplates,
+    loadState: feeTemplatesLoadState,
+    reload: reloadFeeTemplates,
+  } = useAccountFeeTemplates(handleSessionExpired);
+  // Packages still kept in this browser from before they were stored per account.
+  const [localFeeTemplates, setLocalFeeTemplates] = useState<SavedFeeTemplate[]>([]);
+  const [importingFeeTemplates, setImportingFeeTemplates] = useState(false);
+  const [pendingFeeTemplateDelete, setPendingFeeTemplateDelete] = useState<SavedFeeTemplate | null>(
+    null,
+  );
   const [ppnPercentText, setPpnPercentText] = useState('11');
   const [pphPercentText, setPphPercentText] = useState('2');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -237,7 +256,7 @@ export function SettingsView({
   useEffect(() => {
     const loaded = loadSettings();
     setSettings(loaded.settings);
-    setFeeTemplates(loadFeeTemplates());
+    setLocalFeeTemplates(loadFeeTemplates());
     setPpnPercentText(String(loaded.settings.ppnRateBps / 100).replace('.', ','));
     setPphPercentText(
       String((loaded.settings.pphRateBps ?? DEFAULT_PPH_RATE_BPS) / 100).replace('.', ','),
@@ -290,14 +309,11 @@ export function SettingsView({
       pphRateBps,
     };
     const settingsOk = saveSettings(nextSettings);
-    const templatesOk = saveFeeTemplates(feeTemplates);
     setSettings(nextSettings);
     if (initialsError) {
       setStatusMessage(initialsError);
-    } else if (settingsOk && templatesOk) {
-      setStatusMessage(
-        'Semua pengaturan dan modul rincian biaya disimpan. Berlaku untuk invoice baru dan preview.',
-      );
+    } else if (settingsOk) {
+      setStatusMessage('Semua pengaturan disimpan. Berlaku untuk invoice baru dan preview.');
     } else {
       setStorageWarning(true);
       setStatusMessage('Pengaturan gagal disimpan di browser ini.');
@@ -333,15 +349,61 @@ export function SettingsView({
     }));
   };
 
-  const handleDeleteTemplate = (id: string) => {
-    setFeeTemplates((prev) => {
-      const next = removeFeeTemplate(prev, id);
-      saveFeeTemplates(next);
-      return next;
-    });
+  // Imports packages into the account: names it already has are skipped, never overwritten.
+  // Returns the message to show, or null when the session ended.
+  const importIntoAccount = async (
+    templates: SavedFeeTemplate[],
+  ): Promise<{ ok: boolean; message: string } | null> => {
+    setImportingFeeTemplates(true);
+    const outcome = await importSavedTemplates(templates);
+    setImportingFeeTemplates(false);
+    if (outcome.status === 'unauthenticated') {
+      setSessionExpired(true);
+      return null;
+    }
+    if (outcome.status === 'failed') {
+      return { ok: false, message: 'Paket rincian biaya gagal diimpor ke akun. Coba lagi.' };
+    }
+    void reloadFeeTemplates();
+    return { ok: true, message: formatImportSummary(outcome, outcome.invalidCount) };
+  };
+
+  const handleImportLocalTemplates = async () => {
+    const result = await importIntoAccount(localFeeTemplates);
+    if (!result) {
+      return;
+    }
+    if (result.ok) {
+      // The editor's offer would only repeat what was just done here.
+      markLocalImportDecided(userId);
+    }
+    setStatusMessage(result.message);
+  };
+
+  const handleConfirmDeleteTemplate = async () => {
+    const template = pendingFeeTemplateDelete;
+    setPendingFeeTemplateDelete(null);
+    if (!template) {
+      return;
+    }
+    const outcome = await deleteFeeTemplateRemote(template.id);
+    if (outcome.status === 'unauthenticated') {
+      setSessionExpired(true);
+      return;
+    }
+    setStatusMessage(
+      outcome.status === 'deleted'
+        ? `Paket rincian "${template.name}" dihapus.`
+        : 'Paket rincian biaya gagal dihapus. Coba lagi.',
+    );
+    void reloadFeeTemplates();
   };
 
   const handleExportBackup = () => {
+    if (feeTemplatesLoadState !== 'ready') {
+      setStatusMessage('Paket rincian biaya belum termuat dari server. Coba lagi sebentar.');
+      return;
+    }
     const json = serializeFeeModuleBackup(settings, feeTemplates);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -350,7 +412,7 @@ export function SettingsView({
     link.download = `modul-rincian-biaya-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     URL.revokeObjectURL(url);
-    setStatusMessage('Settingan modul rincian biaya diekspor ke file JSON.');
+    setStatusMessage('Settingan modul rincian biaya dan paket milik Anda diekspor ke file JSON.');
   };
 
   const handleImportBackup = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -365,29 +427,35 @@ export function SettingsView({
       setStatusMessage(parsed.error);
       return;
     }
+    // Presets and rates stay in this browser; the packages go to the account.
     const nextSettings = applyFeeModuleBackupToSettings(settings, parsed.data);
-    const nextTemplates = parsed.data.feeTemplates;
     const settingsOk = saveSettings(nextSettings);
-    const templatesOk = saveFeeTemplates(nextTemplates);
     setSettings(nextSettings);
-    setFeeTemplates(nextTemplates);
     setPpnPercentText(String(nextSettings.ppnRateBps / 100).replace('.', ','));
     setPphPercentText(
       String((nextSettings.pphRateBps ?? DEFAULT_PPH_RATE_BPS) / 100).replace('.', ','),
     );
-    if (settingsOk && templatesOk) {
-      setStatusMessage(
-        `Berhasil mengimpor ${nextSettings.presets.length} preset fumigasi, ${nextSettings.palletsPresets?.length ?? 0} preset pallet, dan ${nextTemplates.length} paket rincian biaya.`,
-      );
-    } else {
+    if (!settingsOk) {
       setStorageWarning(true);
-      setStatusMessage('File terbaca, tetapi gagal disimpan ke penyimpanan browser.');
+    }
+    const presetsText = settingsOk
+      ? `Berhasil mengimpor ${nextSettings.presets.length} preset fumigasi dan ${nextSettings.palletsPresets?.length ?? 0} preset pallet.`
+      : 'Preset terbaca, tetapi gagal disimpan ke penyimpanan browser.';
+    if (parsed.data.feeTemplates.length === 0) {
+      setStatusMessage(presetsText);
+      return;
+    }
+    const result = await importIntoAccount(parsed.data.feeTemplates);
+    if (result) {
+      setStatusMessage(`${presetsText} ${result.message}`);
     }
   };
 
   return (
     <div className="min-h-screen bg-[var(--bg)]">
       <AppHeader activePage="settings" userDisplayName={userDisplayName} />
+
+      {sessionExpired ? <SessionExpiredNotice /> : null}
 
       <main className="mx-auto max-w-3xl px-4 py-6">
         <div className="mb-4">
@@ -667,7 +735,42 @@ export function SettingsView({
               </div>
             }
           >
-            {feeTemplates.length === 0 ? (
+            <p className="mb-3 text-[12px] text-[var(--muted)]">
+              Paket tersimpan di akun Anda dan hanya terlihat oleh Anda, di perangkat mana pun.
+            </p>
+            {localFeeTemplates.length > 0 ? (
+              <div className="mb-3 flex flex-wrap items-center gap-2 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--muted)]">
+                <span className="flex-1">
+                  Browser ini masih menyimpan {localFeeTemplates.length} paket dari sebelum paket
+                  disimpan per akun.
+                </span>
+                <button
+                  type="button"
+                  disabled={importingFeeTemplates}
+                  onClick={() => void handleImportLocalTemplates()}
+                  className="inline-flex min-h-8 items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2.5 font-medium text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    {importingFeeTemplates ? 'Mengimpor…' : 'Impor paket dari browser ini'}
+                  </span>
+                </button>
+              </div>
+            ) : null}
+            {feeTemplatesLoadState === 'loading' ? (
+              <p className="text-[13px] text-[var(--muted)]">Memuat paket rincian biaya…</p>
+            ) : feeTemplatesLoadState === 'failed' ? (
+              <div className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--muted)]">
+                <span role="alert">Paket rincian biaya gagal dimuat dari server.</span>
+                <button
+                  type="button"
+                  onClick={() => void reloadFeeTemplates()}
+                  className="min-h-8 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  Coba lagi
+                </button>
+              </div>
+            ) : feeTemplates.length === 0 ? (
               <p className="text-[13px] text-[var(--muted)]">
                 Belum ada paket rincian biaya tersimpan. Simpan paket langsung dari editor invoice
                 melalui tombol &quot;Simpan rincian biaya&quot;.
@@ -696,7 +799,7 @@ export function SettingsView({
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleDeleteTemplate(tpl.id)}
+                        onClick={() => setPendingFeeTemplateDelete(tpl)}
                         aria-label={`Hapus paket ${tpl.name}`}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--danger)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
@@ -730,6 +833,16 @@ export function SettingsView({
           </div>
         </form>
       </main>
+
+      <ConfirmDialog
+        open={pendingFeeTemplateDelete !== null}
+        title="Hapus paket rincian biaya"
+        message={`Hapus paket "${pendingFeeTemplateDelete?.name ?? ''}" dari akun Anda?`}
+        confirmLabel="Hapus"
+        danger
+        onConfirm={() => void handleConfirmDeleteTemplate()}
+        onCancel={() => setPendingFeeTemplateDelete(null)}
+      />
     </div>
   );
 }

@@ -157,6 +157,8 @@ export function LineItemsEditor({
   onChangeLines,
   onSavePreset,
   savedFeeTemplates = [],
+  savedFeeTemplatesLoadState = 'ready',
+  onRetryLoadFeeTemplates,
   suggestedTemplateName = '',
   onSaveFeeTemplate,
   onApplyFeeTemplate,
@@ -178,6 +180,9 @@ export function LineItemsEditor({
   onChangeLines: (next: InvoiceLine[]) => void;
   onSavePreset?: (line: InvoiceLine) => void;
   savedFeeTemplates?: SavedFeeTemplate[];
+  /** Saved packages come from the server: 'failed' shows a retry instead of the list. */
+  savedFeeTemplatesLoadState?: 'loading' | 'ready' | 'failed';
+  onRetryLoadFeeTemplates?: () => void;
   suggestedTemplateName?: string;
   onSaveFeeTemplate?: (name: string) => void;
   onApplyFeeTemplate?: (template: SavedFeeTemplate) => void;
@@ -576,6 +581,27 @@ export function LineItemsEditor({
             Batal
           </button>
         </div>
+      ) : null}
+
+      {savedFeeTemplatesLoadState === 'failed' && onApplyFeeTemplate ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-2.5 text-[12px] text-[var(--muted)]">
+          <span role="alert">Paket rincian biaya gagal dimuat dari server.</span>
+          {onRetryLoadFeeTemplates ? (
+            <button
+              type="button"
+              onClick={onRetryLoadFeeTemplates}
+              className="min-h-8 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2.5 font-medium text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              Coba lagi
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {savedFeeTemplatesLoadState === 'loading' && onApplyFeeTemplate ? (
+        <p className="border-t border-[var(--border)] pt-2.5 text-[12px] text-[var(--muted)]">
+          Memuat paket rincian biaya…
+        </p>
       ) : null}
 
       {savedFeeTemplates.length > 0 && onApplyFeeTemplate ? (

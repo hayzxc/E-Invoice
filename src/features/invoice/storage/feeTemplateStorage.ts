@@ -28,6 +28,10 @@ export const savedFeeTemplateSchema = z.object({
 
 const feeTemplateListSchema = z.array(savedFeeTemplateSchema);
 
+/**
+ * Packages saved in this browser before they were stored per account. Read only to offer their
+ * import; nothing writes or removes them any more.
+ */
 export function loadFeeTemplates(): SavedFeeTemplate[] {
   if (!isLocalStorageAvailable()) {
     return [];
@@ -48,14 +52,43 @@ export function loadFeeTemplates(): SavedFeeTemplate[] {
   }
 }
 
-export function saveFeeTemplates(templates: SavedFeeTemplate[]): boolean {
+const decidedListSchema = z.array(z.string());
+
+function readDecidedAccounts(): string[] {
+  try {
+    const parsed = decidedListSchema.safeParse(
+      JSON.parse(window.localStorage.getItem(STORAGE_KEYS.feeTemplatesImportDecided) ?? '[]'),
+    );
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether this account already answered (Impor or Lewati) the offer to move the packages kept
+ * in this browser into the account. The packages themselves are never removed from the browser.
+ */
+export function hasDecidedLocalImport(userId: string): boolean {
   if (typeof window === 'undefined') {
     return false;
   }
+  return readDecidedAccounts().includes(userId);
+}
+
+export function markLocalImportDecided(userId: string): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
   try {
-    window.localStorage.setItem(STORAGE_KEYS.feeTemplates, JSON.stringify(templates));
-    return true;
+    const decided = readDecidedAccounts();
+    if (!decided.includes(userId)) {
+      window.localStorage.setItem(
+        STORAGE_KEYS.feeTemplatesImportDecided,
+        JSON.stringify([...decided, userId]),
+      );
+    }
   } catch {
-    return false;
+    // Storage full or blocked: the offer simply shows again next time.
   }
 }
