@@ -113,6 +113,11 @@ export type InvoiceDetailRow = {
   label: string;
   labelSize: 10 | 11 | 12;
   valueLines: string[];
+  /**
+   * Set when the value prints as a grid instead of valueLines (more than 5 container / seal
+   * entries): blocks of up to 5 rows, each row 3 cells, '' for an empty cell.
+   */
+  valueGrid?: string[][][];
   valueSize: 10 | 11;
   extra?: { text: string; startsAtColumn: 'H' };
   gapAfter: number;

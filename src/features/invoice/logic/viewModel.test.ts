@@ -73,6 +73,39 @@ describe('buildInvoiceView', () => {
     expect(view.warnings).toContain('Isi melebihi satu halaman.');
   });
 
+  it('prints up to 5 container / seal lines one under another, as typed', () => {
+    const view = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, containerSealNumber: 'C1\nC2\nC3\nC4\nC5' },
+      settings,
+    );
+    const row = view.detailRows.find((r) => r.key === 'containerSeal');
+
+    expect(row?.valueLines).toEqual(['C1', 'C2', 'C3', 'C4', 'C5']);
+    expect(row?.valueGrid).toBeUndefined();
+  });
+
+  it('prints more than 5 container / seal lines as a grid of 5 rows per column', () => {
+    const containers = Array.from({ length: 16 }, (_, i) => `C${i + 1}`).join('\n');
+    const view = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, containerSealNumber: containers },
+      settings,
+    );
+    const row = view.detailRows.find((r) => r.key === 'containerSeal');
+
+    expect(row?.valueGrid?.[0]?.[0]).toEqual(['C1', 'C6', 'C11']);
+    expect(row?.valueGrid?.[1]).toEqual([['C16', '', '']]);
+  });
+
+  it('counts grid rows, not entries, when estimating the page', () => {
+    const containers = Array.from({ length: 15 }, (_, i) => `C${i + 1}`).join('\n');
+    const view = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, containerSealNumber: containers },
+      { ...settings, paperSize: 'A4' },
+    );
+
+    expect(view.warnings).not.toContain('Isi melebihi satu halaman.');
+  });
+
   it('builds Pallets Indokom view matching Template_Invoice_Pallets.pdf', () => {
     const view = buildInvoiceView(PALLETS_INDOKOM_SAMPLE, settings);
     expect(view.header.numberText).toBe('NO. 26110224');

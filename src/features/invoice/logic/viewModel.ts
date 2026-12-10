@@ -13,6 +13,7 @@ import {
   formatPphRateLabel,
   formatPpnRateLabel,
 } from './codes';
+import { containerSealGrid } from './containerSeal';
 import { formatLongDate, formatShortDate } from './dates';
 import { formatAccountingNumber, formatAccountingParentheses } from './formatRupiah';
 import { formatQuantityText } from './quantity';
@@ -32,6 +33,14 @@ function splitMultiline(text: string): string[] {
     return [];
   }
   return text.split(/\r?\n/).map((line) => line.trimEnd());
+}
+
+/** Printed lines of a detail value: a grid takes its rows plus one blank line between blocks. */
+function valueUnits(row: InvoiceDetailRow): number {
+  if (row.valueGrid) {
+    return row.valueGrid.reduce((sum, block) => sum + block.length, row.valueGrid.length - 1);
+  }
+  return Math.max(1, row.valueLines.length);
 }
 
 function singleRow(key: keyof typeof TEMPLATE_LABELS, valueLines: string[]): InvoiceDetailRow {
@@ -140,7 +149,12 @@ export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): In
       detailRows.push(deliveryRow);
     }
   } else {
-    pushLinesRow('containerSeal', sealLines);
+    const sealGrid = containerSealGrid(draft.containerSealNumber);
+    if (sealGrid) {
+      detailRows.push({ ...singleRow('containerSeal', sealLines), valueGrid: sealGrid });
+    } else {
+      pushLinesRow('containerSeal', sealLines);
+    }
     pushLinesRow('shipper', shipperLines);
     pushTextRow('consignee', draft.consignee);
     pushTextRow('vessel', draft.vessel);
@@ -255,10 +269,7 @@ export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): In
   }
 
   const headerUnits = Math.max(4, messrs.length) + 1;
-  const detailUnits = detailRows.reduce(
-    (sum, row) => sum + Math.max(1, row.valueLines.length) + row.gapAfter,
-    0,
-  );
+  const detailUnits = detailRows.reduce((sum, row) => sum + valueUnits(row) + row.gapAfter, 0);
   const feeUnits = 1 + feeRows.length + 1;
   const totalUnits = 2;
   const sayUnits = Math.max(1, Math.ceil(say.length / 65)) + 2;

@@ -54,6 +54,36 @@ describe('invoiceSchema', () => {
     expect(result.success).toBe(false);
   });
 
+  it('accepts up to 60 container / seal lines of 30 characters for large shipments', () => {
+    const containers = Array.from({ length: 60 }, (_, i) => `TLLU${4037500 + i}/0097${800 + i}`);
+    const result = invoiceSchema.safeParse({
+      ...ALPHA_AGRO_SAMPLE,
+      containerSealNumber: containers.join('\n'),
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('keeps 100-character container / seal lines while there are 5 lines or fewer', () => {
+    const line = 'TEMU0780200, BEAU2308601, FTAU1031990, TEMU0449975,';
+    const result = invoiceSchema.safeParse({
+      ...ALPHA_AGRO_SAMPLE,
+      containerSealNumber: [line, line, line, line, line].join('\n'),
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a long container / seal line once there are more than 5 lines', () => {
+    const line = 'TEMU0780200, BEAU2308601, FTAU1031990, TEMU0449975,';
+    const result = invoiceSchema.safeParse({
+      ...ALPHA_AGRO_SAMPLE,
+      containerSealNumber: [line, 'A', 'B', 'C', 'D', 'E'].join('\n'),
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((i) => i.message).join()).toMatch(/30 karakter/);
+    }
+  });
+
   it('rejects empty invoiceNumber and invalid dates', () => {
     const result = invoiceSchema.safeParse({
       ...ALPHA_AGRO_SAMPLE,

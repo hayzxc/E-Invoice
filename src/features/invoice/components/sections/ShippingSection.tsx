@@ -408,7 +408,7 @@ export function ShippingSection({
         <FieldLabel htmlFor="containerSealNumber">Container / seal</FieldLabel>
         <textarea
           id="containerSealNumber"
-          rows={2}
+          rows={5}
           placeholder="WHSU2443494/WHA1859629"
           className={textareaClassName}
           {...register('containerSealNumber')}

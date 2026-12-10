@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MemoryFieldType, PaymentStatus } from '@/generated/prisma/enums';
 import { MONEY_LIMIT } from './constants';
+import { containerSealIssue } from './logic/containerSeal';
 import { isValidIsoDate } from './logic/dates';
 import { computeTotals } from './logic/totals';
 
@@ -112,12 +113,13 @@ const invoiceDraftObjectSchema = z.object({
     .refine((val) => maxLineLength(val) <= 100, {
       message: 'Tiap baris komoditas maksimal 100 karakter',
     }),
-  containerSealNumber: z
-    .string()
-    .refine((val) => countLines(val) <= 3, { message: 'Container / seal maksimal 3 baris' })
-    .refine((val) => maxLineLength(val) <= 100, {
-      message: 'Tiap baris container / seal maksimal 100 karakter',
-    }),
+  // Up to 60 lines; more than 5 print in columns, which caps each line (see logic/containerSeal).
+  containerSealNumber: z.string().superRefine((val, ctx) => {
+    const issue = containerSealIssue(val);
+    if (issue) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue });
+    }
+  }),
   shipper: z
     .string()
     .max(250, 'Shipper maksimal 250 karakter')

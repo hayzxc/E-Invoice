@@ -106,3 +106,39 @@ describe('InvoiceDocument bulk quantity layout', () => {
     expect(cells).toHaveLength(0);
   });
 });
+
+describe('InvoiceDocument container / seal grid', () => {
+  const containers = Array.from({ length: 7 }, (_, i) => `TLLU${4037500 + i}/00978${i}`);
+
+  function gridTexts(list: string[]) {
+    const view = buildInvoiceView(
+      { ...ALPHA_AGRO_SAMPLE, containerSealNumber: list.join('\n') },
+      settings,
+    );
+    const [cell] = spanCells(InvoiceDocument({ view }), 'E', 'L').filter((c) =>
+      collectText(c).some((t) => t.replaceAll('\n', '') === list[0]),
+    );
+    return collectText(cell);
+  }
+
+  it('prints the entries 5 down, then the next column, row by row', () => {
+    expect(gridTexts(containers).filter(Boolean)).toEqual([
+      containers[0],
+      containers[5],
+      containers[1],
+      containers[6],
+      containers[2],
+      containers[3],
+      containers[4],
+    ]);
+  });
+
+  it('wraps an entry wider than its column after a separator', () => {
+    const wide = 'WHSU2443494/WHA1859629';
+    const printed = gridTexts([wide, ...containers.slice(1)]).find(
+      (t) => t.replaceAll('\n', '') === wide,
+    );
+
+    expect(printed).toBe('WHSU2443494/\nWHA1859629');
+  });
+});

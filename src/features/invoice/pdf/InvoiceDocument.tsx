@@ -4,6 +4,7 @@ import { TEMPLATE_LABELS } from '../constants';
 import type { InvoiceView } from '../types';
 import { type ColumnLetter, spanWidthNumber, spanWidthPercent } from './columns';
 import { ensurePdfFontsRegistered } from './fonts';
+import { breakAtSeparators } from './breakAtSeparators';
 
 ensurePdfFontsRegistered();
 
@@ -20,6 +21,32 @@ const PRICE_EXTRA_PERCENT = spanWidthNumber('J');
 const CHAR_WIDTH_PT = 5.6;
 const DESCRIPTION_QTY_GAP_PT = 8;
 const CONTENT_WIDTH_PT = 595.28 - 2 * 50.4;
+// A container / seal grid shares the E..L value width between its columns. An entry wider than
+// its column (minus a gap to the next one) is broken after a separator (breakAtSeparators).
+const GRID_COLUMN_GAP_PT = 4;
+const DETAIL_VALUE_WIDTH_PT = (CONTENT_WIDTH_PT * spanWidthNumber('E', 'L')) / 100;
+
+function renderValueGrid(blocks: string[][][], fontSize: number) {
+  return blocks.map((rows, b) => (
+    <View key={`block-${b}`} style={b > 0 ? { marginTop: ROW_UNIT_PT } : undefined}>
+      {rows.map((cells, r) => (
+        <View key={`row-${r}`} style={{ flexDirection: 'row' }}>
+          {cells.map((cell, c) => (
+            <View key={`cell-${c}`} style={{ width: `${100 / cells.length}%` }}>
+              <Text style={{ fontSize }}>
+                {breakAtSeparators(
+                  cell,
+                  DETAIL_VALUE_WIDTH_PT / cells.length - GRID_COLUMN_GAP_PT,
+                  fontSize,
+                )}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ))}
+    </View>
+  ));
+}
 
 const styles = StyleSheet.create({
   page: {
@@ -197,11 +224,13 @@ export function InvoiceDocument({
                 </>
               ) : (
                 <Cell from="E" to="L">
-                  {row.valueLines.map((line, i) => (
-                    <Text key={`${row.key}-${i}`} style={{ fontSize: row.valueSize }}>
-                      {line}
-                    </Text>
-                  ))}
+                  {row.valueGrid
+                    ? renderValueGrid(row.valueGrid, row.valueSize)
+                    : row.valueLines.map((line, i) => (
+                        <Text key={`${row.key}-${i}`} style={{ fontSize: row.valueSize }}>
+                          {line}
+                        </Text>
+                      ))}
                 </Cell>
               )}
             </View>
