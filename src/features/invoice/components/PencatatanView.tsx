@@ -914,74 +914,74 @@ export function PencatatanView({
               <div className="max-h-[calc(100vh-310px)] overflow-auto">
                 <table className="w-full border-separate border-spacing-0 text-[12px]">
                   <thead className="sticky top-0 z-20">
-                    <tr className="bg-slate-100 text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                    <tr className="bg-slate-100 text-[11px] leading-tight font-semibold uppercase text-slate-700">
                       <th
                         rowSpan={2}
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-2 text-center"
+                        className="border-r border-b border-[var(--border)] px-2 py-1.5 text-center"
                       >
                         WO
                       </th>
                       <th
                         rowSpan={2}
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-2 text-center whitespace-nowrap"
+                        className="border-r border-b border-[var(--border)] px-2 py-1.5 text-center"
                       >
                         NO SERTIFIKAT
                       </th>
                       <th
                         rowSpan={2}
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-2 text-center whitespace-nowrap"
+                        className="border-r border-b border-[var(--border)] px-2 py-1.5 text-center"
                       >
                         TGL PELAKSANAAN
                       </th>
                       <th
                         colSpan={2}
                         scope="colgroup"
-                        className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center"
+                        className="border-r border-b border-[var(--border)] px-2 py-1 text-center"
                       >
                         INVOICE
                       </th>
                       <th
                         rowSpan={2}
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-2 text-left"
+                        className="border-r border-b border-[var(--border)] px-2 py-1.5 text-left"
                       >
                         CUSTOMER
                       </th>
                       <th
                         rowSpan={2}
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-2 text-left"
+                        className="border-r border-b border-[var(--border)] px-2 py-1.5 text-left"
                       >
                         SHIPPER
                       </th>
                       <th
                         rowSpan={2}
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-2 text-left"
+                        className="border-r border-b border-[var(--border)] px-2 py-1.5 text-left"
                       >
                         DESTINATION
                       </th>
                       <th
                         rowSpan={2}
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-2 text-center"
+                        className="border-r border-b border-[var(--border)] px-2 py-1.5 text-center"
                       >
                         KET
                       </th>
                       <th
                         colSpan={4}
                         scope="colgroup"
-                        className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center"
+                        className="border-r border-b border-[var(--border)] px-2 py-1 text-center"
                       >
                         CONTAINER
                       </th>
                       <th
                         rowSpan={2}
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-2 text-left"
+                        className="border-r border-b border-[var(--border)] px-2 py-1.5 text-left"
                       >
                         TBK
                       </th>
@@ -989,7 +989,7 @@ export function PencatatanView({
                         <th
                           colSpan={feeColSpan}
                           scope="colgroup"
-                          className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center"
+                          className="border-r border-b border-[var(--border)] px-2 py-1 text-center"
                         >
                           JENIS BIAYA
                         </th>
@@ -997,7 +997,7 @@ export function PencatatanView({
                       <th
                         rowSpan={2}
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-2 text-right"
+                        className="border-r border-b border-[var(--border)] px-2 py-1.5 text-right"
                       >
                         TOTAL
                       </th>
@@ -1005,46 +1005,46 @@ export function PencatatanView({
                         <th
                           rowSpan={2}
                           scope="col"
-                          className="border-b border-[var(--border)] px-2.5 py-2 text-center"
+                          className="border-b border-[var(--border)] px-1.5 py-1.5 text-center"
                         >
                           AKSI
                         </th>
                       )}
                     </tr>
-                    <tr className="bg-slate-50 text-[11px] font-semibold uppercase text-slate-600">
+                    <tr className="bg-slate-50 text-[11px] leading-tight font-semibold uppercase text-slate-600">
                       <th
                         scope="col"
-                        className={`sticky left-0 z-30 border-r border-b border-[var(--border)] bg-slate-50 px-3 py-1.5 text-center ${STICKY_COLUMN_SHADOW}`}
+                        className={`sticky left-0 z-30 border-r border-b border-[var(--border)] bg-slate-50 px-2 py-1 text-center ${STICKY_COLUMN_SHADOW}`}
                       >
                         NO
                       </th>
                       <th
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center"
+                        className="border-r border-b border-[var(--border)] px-2 py-1 text-center"
                       >
                         TANGGAL
                       </th>
                       <th
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-2.5 py-1.5 text-center"
+                        className="border-r border-b border-[var(--border)] px-1.5 py-1 text-center"
                       >
                         20&apos;
                       </th>
                       <th
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-2.5 py-1.5 text-center"
+                        className="border-r border-b border-[var(--border)] px-1.5 py-1 text-center"
                       >
                         40&apos;
                       </th>
                       <th
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-2.5 py-1.5 text-center"
+                        className="border-r border-b border-[var(--border)] px-1.5 py-1 text-center"
                       >
                         LCL
                       </th>
                       <th
                         scope="col"
-                        className="border-r border-b border-[var(--border)] px-3 py-1.5 text-left whitespace-nowrap"
+                        className="border-r border-b border-[var(--border)] px-2 py-1 text-left"
                       >
                         NO. CONTAINER
                       </th>
@@ -1052,7 +1052,7 @@ export function PencatatanView({
                         <th
                           key={col}
                           scope="col"
-                          className="border-r border-b border-[var(--border)] px-3 py-1.5 text-right whitespace-nowrap"
+                          className="border-r border-b border-[var(--border)] px-2 py-1 text-right whitespace-nowrap"
                         >
                           {col}
                         </th>
@@ -1060,7 +1060,7 @@ export function PencatatanView({
                       {showPpnCol ? (
                         <th
                           scope="col"
-                          className="border-r border-b border-[var(--border)] px-3 py-1.5 text-right"
+                          className="border-r border-b border-[var(--border)] px-2 py-1 text-right"
                         >
                           PPN
                         </th>
@@ -1068,7 +1068,7 @@ export function PencatatanView({
                       {showPphCol ? (
                         <th
                           scope="col"
-                          className="border-r border-b border-[var(--border)] px-3 py-1.5 text-right"
+                          className="border-r border-b border-[var(--border)] px-2 py-1 text-right"
                         >
                           PPH
                         </th>
@@ -1100,17 +1100,17 @@ export function PencatatanView({
                         const rowBg = striped ? 'bg-slate-50/50' : 'bg-[var(--surface)]';
                         return (
                           <tr key={row.id} className={`group ${rowBg} hover:bg-[#eef6f9]/60`}>
-                            <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center font-medium tabular-nums whitespace-nowrap">
+                            <td className="border-r border-b border-[var(--border)] px-2 py-1 text-center font-medium tabular-nums whitespace-nowrap">
                               {row.wo || '—'}
                             </td>
-                            <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center tabular-nums whitespace-nowrap">
+                            <td className="border-r border-b border-[var(--border)] px-2 py-1 text-center tabular-nums">
                               {row.noSertifikat || '—'}
                             </td>
-                            <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center tabular-nums whitespace-nowrap">
+                            <td className="border-r border-b border-[var(--border)] px-2 py-1 text-center tabular-nums whitespace-nowrap">
                               {formatDateCell(row.tanggalPelaksanaan)}
                             </td>
                             <td
-                              className={`sticky left-0 z-10 min-w-[180px] border-r border-b border-[var(--border)] px-3 py-1.5 text-center font-semibold text-[var(--text)] tabular-nums whitespace-nowrap ${
+                              className={`sticky left-0 z-10 min-w-[136px] border-r border-b border-[var(--border)] px-2 py-1 text-center font-semibold text-[var(--text)] tabular-nums whitespace-nowrap ${
                                 striped ? STICKY_CELL_BG_STRIPED : STICKY_CELL_BG
                               } ${STICKY_CELL_BG_HOVER} ${STICKY_COLUMN_SHADOW}`}
                             >
@@ -1123,10 +1123,10 @@ export function PencatatanView({
                                 onChange={(request) => void handleChangePaymentStatus(row, request)}
                               />
                             </td>
-                            <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-center tabular-nums whitespace-nowrap">
+                            <td className="border-r border-b border-[var(--border)] px-2 py-1 text-center tabular-nums whitespace-nowrap">
                               {formatDateCell(row.invoiceDate)}
                             </td>
-                            <td className="min-w-[140px] border-r border-b border-[var(--border)] px-1.5 py-1">
+                            <td className="min-w-[120px] border-r border-b border-[var(--border)] px-1 py-0.5">
                               <EditableCell
                                 label={`Customer untuk invoice ${row.invoiceNo}`}
                                 value={row.customer}
@@ -1135,13 +1135,13 @@ export function PencatatanView({
                                 onSave={(val) => handlePatchRow(row.id, { customerName: val })}
                               />
                             </td>
-                            <td className="border-r border-b border-[var(--border)] px-3 py-1.5 whitespace-nowrap">
+                            <td className="border-r border-b border-[var(--border)] min-w-[150px] px-2 py-1">
                               {row.shipper || '—'}
                             </td>
-                            <td className="border-r border-b border-[var(--border)] px-3 py-1.5 whitespace-nowrap">
+                            <td className="border-r border-b border-[var(--border)] min-w-[110px] px-2 py-1">
                               {row.destination || '—'}
                             </td>
-                            <td className="min-w-[100px] border-r border-b border-[var(--border)] px-1.5 py-1">
+                            <td className="min-w-[80px] border-r border-b border-[var(--border)] px-1 py-0.5">
                               <EditableCell
                                 label={`Keterangan untuk invoice ${row.invoiceNo}`}
                                 value={row.ket}
@@ -1150,19 +1150,19 @@ export function PencatatanView({
                                 onSave={(val) => handlePatchRow(row.id, { ket: val })}
                               />
                             </td>
-                            <td className="border-r border-b border-[var(--border)] px-2.5 py-1.5 text-center tabular-nums">
+                            <td className="border-r border-b border-[var(--border)] px-1.5 py-1 text-center tabular-nums">
                               {row.count20 > 0 ? row.count20 : ''}
                             </td>
-                            <td className="border-r border-b border-[var(--border)] px-2.5 py-1.5 text-center tabular-nums">
+                            <td className="border-r border-b border-[var(--border)] px-1.5 py-1 text-center tabular-nums">
                               {row.count40 > 0 ? row.count40 : ''}
                             </td>
-                            <td className="border-r border-b border-[var(--border)] px-2.5 py-1.5 text-center tabular-nums">
+                            <td className="border-r border-b border-[var(--border)] px-1.5 py-1 text-center tabular-nums">
                               {row.countLcl > 0 ? row.countLcl : ''}
                             </td>
-                            <td className="border-r border-b border-[var(--border)] px-3 py-1.5 font-mono text-[11px] whitespace-nowrap">
+                            <td className="border-r border-b border-[var(--border)] min-w-[110px] px-2 py-1 font-mono text-[12px] break-words">
                               {row.noContainer || '—'}
                             </td>
-                            <td className="min-w-[130px] border-r border-b border-[var(--border)] px-1.5 py-1">
+                            <td className="min-w-[100px] border-r border-b border-[var(--border)] px-1 py-0.5">
                               <EditableCell
                                 label={`Catatan TBK untuk invoice ${row.invoiceNo}`}
                                 value={row.tbk}
@@ -1174,22 +1174,22 @@ export function PencatatanView({
                             {feeColumns.map((col) => (
                               <td
                                 key={col}
-                                className="border-r border-b border-[var(--border)] px-3 py-1.5 text-right tabular-nums whitespace-nowrap"
+                                className="border-r border-b border-[var(--border)] px-2 py-1 text-right tabular-nums whitespace-nowrap"
                               >
                                 {formatMoneyCell(row.fees[col] ?? 0)}
                               </td>
                             ))}
                             {showPpnCol ? (
-                              <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-right tabular-nums whitespace-nowrap">
+                              <td className="border-r border-b border-[var(--border)] px-2 py-1 text-right tabular-nums whitespace-nowrap">
                                 {formatMoneyCell(row.ppnAmount)}
                               </td>
                             ) : null}
                             {showPphCol ? (
-                              <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-right text-[var(--danger)] tabular-nums whitespace-nowrap">
+                              <td className="border-r border-b border-[var(--border)] px-2 py-1 text-right text-[var(--danger)] tabular-nums whitespace-nowrap">
                                 {row.pphAmount !== 0 ? formatMoneyCell(-row.pphAmount) : '—'}
                               </td>
                             ) : null}
-                            <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-right font-semibold tabular-nums whitespace-nowrap">
+                            <td className="border-r border-b border-[var(--border)] px-2 py-1 text-right font-semibold tabular-nums whitespace-nowrap">
                               {formatMoneyCell(row.grandTotal)}
                             </td>
                             {readOnly ? null : (
@@ -1208,7 +1208,7 @@ export function PencatatanView({
                       <tr className="bg-slate-100 font-semibold text-slate-900">
                         <td
                           colSpan={9}
-                          className="border-t border-r border-[var(--border)] px-3 py-2 text-center"
+                          className="border-t border-r border-[var(--border)] px-2 py-1.5 text-center"
                         >
                           {footer.scope === 'page'
                             ? totalsFailed
@@ -1218,38 +1218,38 @@ export function PencatatanView({
                               ? 'TOTAL SEMUA HALAMAN'
                               : 'TOTAL'}
                         </td>
-                        <td className="border-t border-r border-[var(--border)] px-2.5 py-2 text-center tabular-nums">
+                        <td className="border-t border-r border-[var(--border)] px-1.5 py-1.5 text-center tabular-nums">
                           {totals.count20 || ''}
                         </td>
-                        <td className="border-t border-r border-[var(--border)] px-2.5 py-2 text-center tabular-nums">
+                        <td className="border-t border-r border-[var(--border)] px-1.5 py-1.5 text-center tabular-nums">
                           {totals.count40 || ''}
                         </td>
-                        <td className="border-t border-r border-[var(--border)] px-2.5 py-2 text-center tabular-nums">
+                        <td className="border-t border-r border-[var(--border)] px-1.5 py-1.5 text-center tabular-nums">
                           {totals.countLcl || ''}
                         </td>
                         <td
                           colSpan={2}
-                          className="border-t border-r border-[var(--border)] px-3 py-2"
+                          className="border-t border-r border-[var(--border)] px-2 py-1.5"
                         />
                         {feeColumns.map((col) => (
                           <td
                             key={col}
-                            className="border-t border-r border-[var(--border)] px-3 py-2 text-right tabular-nums whitespace-nowrap"
+                            className="border-t border-r border-[var(--border)] px-2 py-1.5 text-right tabular-nums whitespace-nowrap"
                           >
                             {formatMoneyCell(totals.fees[col] ?? 0)}
                           </td>
                         ))}
                         {showPpnCol ? (
-                          <td className="border-t border-r border-[var(--border)] px-3 py-2 text-right tabular-nums whitespace-nowrap">
+                          <td className="border-t border-r border-[var(--border)] px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
                             {formatMoneyCell(totals.ppnAmount)}
                           </td>
                         ) : null}
                         {showPphCol ? (
-                          <td className="border-t border-r border-[var(--border)] px-3 py-2 text-right text-[var(--danger)] tabular-nums whitespace-nowrap">
+                          <td className="border-t border-r border-[var(--border)] px-2 py-1.5 text-right text-[var(--danger)] tabular-nums whitespace-nowrap">
                             {totals.pphAmount !== 0 ? formatMoneyCell(-totals.pphAmount) : '—'}
                           </td>
                         ) : null}
-                        <td className="border-t border-r border-[var(--border)] px-3 py-2 text-right text-[var(--accent)] tabular-nums whitespace-nowrap">
+                        <td className="border-t border-r border-[var(--border)] px-2 py-1.5 text-right text-[var(--accent)] tabular-nums whitespace-nowrap">
                           {formatMoneyCell(totals.grandTotal)}
                         </td>
                         {readOnly ? null : (

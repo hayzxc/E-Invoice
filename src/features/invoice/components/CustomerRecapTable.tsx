@@ -22,8 +22,8 @@ const STATUS_BADGE_TONE: Record<PaymentStatus, string> = {
   OVERDUE: 'border-rose-300 bg-rose-50 text-rose-800',
 };
 
-const TH = 'border-b border-[var(--border)] px-3 py-2';
-const TD = 'border-b border-[var(--border)] px-3 py-2';
+const TH = 'border-b border-[var(--border)] px-2 py-1.5';
+const TD = 'border-b border-[var(--border)] px-2 py-1.5';
 
 function formatContainers({
   count20,
@@ -54,7 +54,7 @@ function CustomerInvoiceList({
     <table className="w-full border-separate border-spacing-0 text-[12px]">
       <caption className="sr-only">Daftar invoice {customerName}</caption>
       <thead>
-        <tr className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+        <tr className="bg-slate-50 text-[11px] leading-tight font-semibold uppercase text-slate-600">
           <th scope="col" className={`${TH} text-center`}>
             No. Invoice / Status
           </th>
@@ -83,7 +83,7 @@ function CustomerInvoiceList({
       <tbody>
         {rows.map((row) => (
           <tr key={row.id} className="bg-[var(--surface)]">
-            <td className={`${TD} min-w-[180px] text-center font-semibold`}>
+            <td className={`${TD} min-w-[136px] text-center font-semibold`}>
               <PaymentStatusControl
                 invoiceNo={row.invoiceNo}
                 isRevised={row.isRevised}
@@ -216,20 +216,20 @@ export function CustomerRecapTable({
       >
         <table className="w-full border-separate border-spacing-0 text-[13px]">
           <thead className="sticky top-0 z-20">
-            <tr className="bg-slate-100 text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+            <tr className="bg-slate-100 text-[11px] leading-tight font-semibold uppercase text-slate-700">
               <th scope="col" className={`${TH} w-10`}>
                 <span className="sr-only">Detail</span>
               </th>
-              <th scope="col" className={`${TH} text-left`}>
+              <th scope="col" className={`${TH} w-full min-w-[160px] text-left`}>
                 Nama Customer
               </th>
-              <th scope="col" className={`${TH} text-center whitespace-nowrap`}>
+              <th scope="col" className={`${TH} text-center`}>
                 Jumlah Invoice
               </th>
-              <th scope="col" className={`${TH} text-center whitespace-nowrap`}>
+              <th scope="col" className={`${TH} text-center`}>
                 Kontainer (20&apos; / 40&apos; / LCL)
               </th>
-              <th scope="col" className={`${TH} text-right whitespace-nowrap`}>
+              <th scope="col" className={`${TH} text-right`}>
                 Total Tagihan
               </th>
               <th scope="col" className={`${TH} text-center`}>
@@ -285,7 +285,9 @@ export function CustomerRecapTable({
                       <th scope="row" className={`${TD} text-left font-semibold`}>
                         {group.customerName}
                       </th>
-                      <td className={`${TD} text-center tabular-nums`}>{group.invoiceCount}</td>
+                      <td className={`${TD} text-center tabular-nums whitespace-nowrap`}>
+                        {group.invoiceCount}
+                      </td>
                       <td className={`${TD} text-center tabular-nums whitespace-nowrap`}>
                         {formatContainers(group)}
                       </td>
@@ -331,20 +333,20 @@ export function CustomerRecapTable({
           {groups.length > 0 ? (
             <tfoot className="sticky bottom-0 z-20">
               <tr className="bg-slate-100 font-semibold text-slate-900">
-                <td className="border-t border-[var(--border)] px-3 py-2" />
-                <td className="border-t border-[var(--border)] px-3 py-2">
+                <td className="border-t border-[var(--border)] px-2 py-1.5" />
+                <td className="border-t border-[var(--border)] px-2 py-1.5">
                   TOTAL ({totals.customerCount} customer)
                 </td>
-                <td className="border-t border-[var(--border)] px-3 py-2 text-center tabular-nums">
+                <td className="border-t border-[var(--border)] px-2 py-1.5 text-center tabular-nums">
                   {totals.invoiceCount}
                 </td>
-                <td className="border-t border-[var(--border)] px-3 py-2 text-center tabular-nums whitespace-nowrap">
+                <td className="border-t border-[var(--border)] px-2 py-1.5 text-center tabular-nums whitespace-nowrap">
                   {formatContainers(totals)}
                 </td>
-                <td className="border-t border-[var(--border)] px-3 py-2 text-right text-[var(--accent)] tabular-nums whitespace-nowrap">
+                <td className="border-t border-[var(--border)] px-2 py-1.5 text-right text-[var(--accent)] tabular-nums whitespace-nowrap">
                   {formatRupiahFull(totals.grandTotal)}
                 </td>
-                <td className="border-t border-[var(--border)] px-3 py-2" />
+                <td className="border-t border-[var(--border)] px-2 py-1.5" />
               </tr>
             </tfoot>
           ) : null}

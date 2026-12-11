@@ -143,7 +143,7 @@ export function PaymentStatusControl({
           }
         }}
       >
-        <label htmlFor={dateInputId} className={`text-[10px] font-semibold ${copy.heading}`}>
+        <label htmlFor={dateInputId} className={`text-[11px] font-semibold ${copy.heading}`}>
           {copy.label}
         </label>
         <input
@@ -162,7 +162,7 @@ export function PaymentStatusControl({
           className={`h-7 rounded-[4px] border bg-white px-1.5 text-[11px] text-[var(--text)] focus:outline-none focus-visible:ring-2 ${copy.input}`}
         />
         {minDate ? (
-          <span className="text-[10px] text-[var(--muted)]">
+          <span className="text-[11px] text-[var(--muted)]">
             Tidak sebelum bayar sebagian {formatCalendarDate(minDate)}
           </span>
         ) : null}
@@ -260,20 +260,20 @@ export function PaymentStatusControl({
       {edit.mode === 'pickingDate' ? renderDateForm(edit.form) : null}
 
       {isPaid ? (
-        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700">
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
           Lunas {formatCalendarDate(paidAtToLocalDate(payment.paidAt))}
           {renderEditDateButton('PAID')}
         </span>
       ) : null}
       {payment.paymentStatus === 'PARTIAL' ? (
-        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-700">
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700">
           Bayar masuk {formatCalendarDate(payment.partialPaidAt)}
           {renderEditDateButton('PARTIAL')}
         </span>
       ) : null}
       {(payment.paymentStatus === 'PAID' || payment.paymentStatus === 'OVERDUE') &&
       payment.partialPaidAt ? (
-        <span className="text-[10px] text-[var(--muted)]">
+        <span className="text-[11px] text-[var(--muted)]">
           Bayar sebagian {formatCalendarDate(payment.partialPaidAt)}
         </span>
       ) : null}
