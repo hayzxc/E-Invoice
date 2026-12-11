@@ -70,6 +70,7 @@ import type {
 } from '../types';
 import { AppHeader } from './AppHeader';
 import { ConfirmDialog } from './ConfirmDialog';
+import { LetterheadStampToggle } from './LetterheadStampToggle';
 import { LineItemsEditor } from './LineItemsEditor';
 import { LocalFeeTemplatesOffer } from './LocalFeeTemplatesOffer';
 import { TotalsPanel } from './TotalsPanel';
@@ -469,6 +470,14 @@ export function InvoiceEditor({
   );
 
   const handlePpnChange = (next: boolean) => applyPpnWithDefaultBank(next);
+
+  const handleLetterheadStampChange = (next: boolean) => {
+    const nextSettings: AppSettings = { ...settings, letterheadAndStamp: next };
+    setSettings(nextSettings);
+    if (!saveSettings(nextSettings)) {
+      setToastMessage('Pilihan kop & stempel gagal disimpan di penyimpanan browser.');
+    }
+  };
 
   const recordMessrsMemory = useCallback((lines: string[]) => {
     setMessrsMemory((prev) => {
@@ -1018,7 +1027,15 @@ export function InvoiceEditor({
 
         <div className={`flex-1 flex-col lg:flex ${mobileTab === 'preview' ? 'flex' : 'hidden'}`}>
           <div className="sticky top-4 h-[calc(100vh-8rem)] min-h-[540px]">
-            <DynamicPreviewPane view={previewView} />
+            <DynamicPreviewPane
+              view={previewView}
+              toolbar={
+                <LetterheadStampToggle
+                  enabled={settings.letterheadAndStamp === true}
+                  onChange={handleLetterheadStampChange}
+                />
+              }
+            />
           </div>
         </div>
       </main>

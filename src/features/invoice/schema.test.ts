@@ -314,6 +314,14 @@ describe('appSettingsSchema', () => {
     expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: -1 }).success).toBe(false);
     expect(appSettingsSchema.safeParse({ ...base, letterheadUnits: 21 }).success).toBe(false);
   });
+
+  it('keeps the letterhead and stamp switch, and accepts settings saved before it existed', () => {
+    const base = createDefaultSettings();
+    const parsed = appSettingsSchema.parse({ ...base, letterheadAndStamp: true });
+    expect(parsed.letterheadAndStamp).toBe(true);
+    const { letterheadAndStamp: _unused, ...legacy } = base;
+    expect(appSettingsSchema.safeParse(legacy).success).toBe(true);
+  });
 });
 
 describe('feeTemplateInputSchema', () => {

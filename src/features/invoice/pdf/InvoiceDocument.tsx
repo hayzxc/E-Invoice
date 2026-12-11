@@ -1,10 +1,27 @@
 import React from 'react';
-import { Document, Page, StyleSheet, Text, View, type DocumentProps } from '@react-pdf/renderer';
+import {
+  Document,
+  Image,
+  Page,
+  StyleSheet,
+  Text,
+  View,
+  type DocumentProps,
+} from '@react-pdf/renderer';
 import { TEMPLATE_LABELS } from '../constants';
 import type { InvoiceView } from '../types';
 import { type ColumnLetter, spanWidthNumber, spanWidthPercent } from './columns';
 import { ensurePdfFontsRegistered } from './fonts';
 import { breakAtSeparators } from './breakAtSeparators';
+import {
+  LETTERHEAD_IMAGE_SRC,
+  LETTERHEAD_SOURCE_HEIGHT_PT,
+  LETTERHEAD_SOURCE_WIDTH_PT,
+  STAMP_HEIGHT_PT,
+  STAMP_IMAGE_SRC,
+  STAMP_OFFSET_X_PT,
+  STAMP_WIDTH_PT,
+} from './stationery';
 
 ensurePdfFontsRegistered();
 
@@ -20,7 +37,9 @@ const PRICE_EXTRA_PERCENT = spanWidthNumber('J');
 // Conservative estimate for Carlito 11pt on the narrowest content width (A4).
 const CHAR_WIDTH_PT = 5.6;
 const DESCRIPTION_QTY_GAP_PT = 8;
-const CONTENT_WIDTH_PT = 595.28 - 2 * 50.4;
+const PAGE_SIDE_PADDING_PT = 50.4;
+const CONTENT_WIDTH_PT = 595.28 - 2 * PAGE_SIDE_PADDING_PT;
+const PAGE_WIDTH_PT: Record<'LEGAL' | 'A4', number> = { LEGAL: 612, A4: 595.28 };
 // A container / seal grid shares the E..L value width between its columns. An entry wider than
 // its column (minus a gap to the next one) is broken after a separator (breakAtSeparators).
 const GRID_COLUMN_GAP_PT = 4;
@@ -53,8 +72,8 @@ const styles = StyleSheet.create({
     fontFamily: 'Carlito',
     fontSize: 11,
     color: '#000000',
-    paddingLeft: 50.4, // 0.7 in
-    paddingRight: 50.4,
+    paddingLeft: PAGE_SIDE_PADDING_PT, // 0.7 in
+    paddingRight: PAGE_SIDE_PADDING_PT,
     paddingBottom: 54, // 0.75 in
     lineHeight: 1.25,
   },
@@ -111,9 +130,7 @@ function Cell({
   children?: React.ReactNode;
 }) {
   const width =
-    extra === 0
-      ? spanWidthPercent(from, to)
-      : `${(spanWidthNumber(from, to) + extra).toFixed(2)}%`;
+    extra === 0 ? spanWidthPercent(from, to) : `${(spanWidthNumber(from, to) + extra).toFixed(2)}%`;
   return <View style={{ width }}>{children}</View>;
 }
 
@@ -127,7 +144,8 @@ function qtyExtraPercent(view: InvoiceView, maxExtra: number): number {
   for (const fee of view.feeRows) {
     if (fee.kind === 'heading' || fee.qtyPrefix) continue;
     if (fee.qtyText.length <= QTY_COLUMN_F_MAX_CHARS) continue;
-    const pt = (fee.description.length + fee.qtyText.length) * CHAR_WIDTH_PT + DESCRIPTION_QTY_GAP_PT;
+    const pt =
+      (fee.description.length + fee.qtyText.length) * CHAR_WIDTH_PT + DESCRIPTION_QTY_GAP_PT;
     neededPt = Math.max(neededPt, pt);
   }
   const neededPercent = (neededPt / CONTENT_WIDTH_PT) * 100 - spanWidthNumber('E', 'F');
@@ -163,10 +181,29 @@ export function InvoiceDocument({
   // Keep 1% of the free J..K slack so the price never touches column L.
   const qtyExtra = qtyExtraPercent(view, FREE_SLACK_PERCENT - priceExtra - 1);
   const slackLeft = -(qtyExtra + priceExtra);
+  const { letterheadAndStamp } = view.page;
+  const pageWidth = PAGE_WIDTH_PT[view.page.size];
+  const letterheadHeight = (LETTERHEAD_SOURCE_HEIGHT_PT * pageWidth) / LETTERHEAD_SOURCE_WIDTH_PT;
+  const signerColumnLeft =
+    ((pageWidth - 2 * PAGE_SIDE_PADDING_PT) * spanWidthNumber('A', 'G')) / 100;
 
   return (
     <Document>
       <Page size={view.page.size} style={[styles.page, { paddingTop }]}>
+        {letterheadAndStamp ? (
+          // eslint-disable-next-line jsx-a11y/alt-text -- react-pdf Image is not an HTML img
+          <Image
+            src={LETTERHEAD_IMAGE_SRC}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: pageWidth,
+              height: letterheadHeight,
+            }}
+          />
+        ) : null}
+
         {Array.from({ length: messrsRowCount }, (_, idx) => {
           const line = view.header.messrs[idx] ?? '';
           return (
@@ -341,50 +378,78 @@ export function InvoiceDocument({
 
         <Spacer units={2} />
 
-        <View style={styles.row}>
-          <Cell from="A" to="G">
-            <Text style={{ fontSize: 11 }}>{view.footer.documentCode}</Text>
-          </Cell>
-          <Cell from="H" to="L">
-            <Text style={[styles.bold, { fontSize: 12 }]}>{view.footer.signerLines[0] ?? ''}</Text>
-          </Cell>
-        </View>
-        <View style={styles.row}>
-          <Cell from="A" to="G">
-            <Text style={{ fontSize: 10 }}>{view.footer.initials}</Text>
-          </Cell>
-          <Cell from="H" to="L">
-            <Text style={[styles.bold, { fontSize: 12 }]}>{view.footer.signerLines[1] ?? ''}</Text>
-          </Cell>
-        </View>
+        {/* The stamp belongs with the signer lines: never split them over two pages. */}
+        <View
+          wrap={!letterheadAndStamp}
+          style={
+            letterheadAndStamp
+              ? { position: 'relative', minHeight: 2 * ROW_UNIT_PT + STAMP_HEIGHT_PT }
+              : undefined
+          }
+        >
+          <View style={styles.row}>
+            <Cell from="A" to="G">
+              <Text style={{ fontSize: 11 }}>{view.footer.documentCode}</Text>
+            </Cell>
+            <Cell from="H" to="L">
+              <Text style={[styles.bold, { fontSize: 12 }]}>
+                {view.footer.signerLines[0] ?? ''}
+              </Text>
+            </Cell>
+          </View>
+          <View style={styles.row}>
+            <Cell from="A" to="G">
+              <Text style={{ fontSize: 10 }}>{view.footer.initials}</Text>
+            </Cell>
+            <Cell from="H" to="L">
+              <Text style={[styles.bold, { fontSize: 12 }]}>
+                {view.footer.signerLines[1] ?? ''}
+              </Text>
+            </Cell>
+          </View>
 
-        {view.bank.rows.length > 0 ? (
-          <>
-            <Spacer units={1} />
+          {view.bank.rows.length > 0 ? (
+            <>
+              <Spacer units={1} />
 
-            <View style={styles.row}>
-              <Cell from="A" />
-              <Cell from="B" to="L">
-                <Text style={{ fontSize: 11 }}>{TEMPLATE_LABELS.paymentSentTo}</Text>
-              </Cell>
-            </View>
-
-            {view.bank.rows.map((bankRow) => (
-              <View key={bankRow.label} style={styles.row}>
+              <View style={styles.row}>
                 <Cell from="A" />
-                <Cell from="B" to="C">
-                  <Text style={{ fontSize: 11 }}>{bankRow.label}</Text>
-                </Cell>
-                <Cell from="D">
-                  <Text style={{ fontSize: 11 }}>:</Text>
-                </Cell>
-                <Cell from="E" to="L">
-                  <Text style={{ fontSize: 11 }}>{bankRow.value}</Text>
+                <Cell from="B" to="L">
+                  <Text style={{ fontSize: 11 }}>{TEMPLATE_LABELS.paymentSentTo}</Text>
                 </Cell>
               </View>
-            ))}
-          </>
-        ) : null}
+
+              {view.bank.rows.map((bankRow) => (
+                <View key={bankRow.label} style={styles.row}>
+                  <Cell from="A" />
+                  <Cell from="B" to="C">
+                    <Text style={{ fontSize: 11 }}>{bankRow.label}</Text>
+                  </Cell>
+                  <Cell from="D">
+                    <Text style={{ fontSize: 11 }}>:</Text>
+                  </Cell>
+                  <Cell from="E" to="L">
+                    <Text style={{ fontSize: 11 }}>{bankRow.value}</Text>
+                  </Cell>
+                </View>
+              ))}
+            </>
+          ) : null}
+
+          {letterheadAndStamp ? (
+            // eslint-disable-next-line jsx-a11y/alt-text -- react-pdf Image is not an HTML img
+            <Image
+              src={STAMP_IMAGE_SRC}
+              style={{
+                position: 'absolute',
+                top: 2 * ROW_UNIT_PT,
+                left: signerColumnLeft + STAMP_OFFSET_X_PT,
+                width: STAMP_WIDTH_PT,
+                height: STAMP_HEIGHT_PT,
+              }}
+            />
+          ) : null}
+        </View>
       </Page>
     </Document>
   );

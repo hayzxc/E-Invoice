@@ -83,6 +83,8 @@ export type AppSettings = {
   pphRateBps?: number;
   paperSize: PaperSize;
   letterheadUnits: number;
+  /** Print the letterhead (kop surat) and the stamp (stempel) on the invoice PDF. */
+  letterheadAndStamp?: boolean;
   presets: ChargePreset[];
   palletsPresets?: ChargePreset[];
 };
@@ -136,7 +138,7 @@ export type InvoiceFeeRow = {
 };
 
 export type InvoiceView = {
-  page: { size: PaperSize; letterheadUnits: number };
+  page: { size: PaperSize; letterheadUnits: number; letterheadAndStamp: boolean };
   header: { messrs: string[]; numberText: string; place: string; dateText: string };
   detailRows: InvoiceDetailRow[];
   ourFeeTitle?: string;

@@ -153,6 +153,7 @@ exports[`buildInvoiceView > matches Alpha Agro sample snapshot 1`] = `
     "place": "Surabaya,",
   },
   "page": {
+    "letterheadAndStamp": false,
     "letterheadUnits": 4,
     "size": "LEGAL",
   },
@@ -391,6 +392,7 @@ exports[`buildInvoiceView > matches Arsanta Cafam sample snapshot 1`] = `
     "place": "Surabaya,",
   },
   "page": {
+    "letterheadAndStamp": false,
     "letterheadUnits": 4,
     "size": "LEGAL",
   },

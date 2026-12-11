@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePDF } from '@react-pdf/renderer';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { InvoiceDocument } from '../pdf/InvoiceDocument';
@@ -13,7 +13,7 @@ const FRAMES_VISIBLE_QUERY = '(min-width: 1024px)';
 const PAINT_DELAY_MS = 150;
 const LOAD_FALLBACK_MS = 3000;
 
-export function PreviewPane({ view }: { view: InvoiceView }) {
+export function PreviewPane({ view, toolbar }: { view: InvoiceView; toolbar?: ReactNode }) {
   // A new view object with identical content must not re-render the PDF.
   const viewKey = useMemo(() => JSON.stringify(view), [view]);
   const [stable, setStable] = useState({ key: viewKey, view });
@@ -95,6 +95,7 @@ export function PreviewPane({ view }: { view: InvoiceView }) {
 
   return (
     <div className="flex h-full flex-col gap-3">
+      {toolbar}
       {view.warnings.length > 0 ? (
         <div className="space-y-1.5" role="status">
           {view.warnings.map((warning) => (

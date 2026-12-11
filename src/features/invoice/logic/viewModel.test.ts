@@ -355,3 +355,36 @@ describe('buildInvoiceView identity number', () => {
     expect(keysOf(legacy)).not.toContain('identityNumber');
   });
 });
+
+describe('buildInvoiceView letterhead and stamp', () => {
+  it('leaves the letterhead and stamp off by default', () => {
+    const view = buildInvoiceView(ALPHA_AGRO_SAMPLE, createDefaultSettings());
+    expect(view.page.letterheadAndStamp).toBe(false);
+  });
+
+  it('prints them when switched on, with the top space sized for the printed letterhead', () => {
+    const view = buildInvoiceView(ALPHA_AGRO_SAMPLE, {
+      ...createDefaultSettings(),
+      letterheadUnits: 12,
+      letterheadAndStamp: true,
+    });
+    expect(view.page.letterheadAndStamp).toBe(true);
+    expect(view.page.letterheadUnits).toBe(4);
+  });
+
+  it('counts the stamp height when checking that the invoice fits one page', () => {
+    const overflow = 'Isi melebihi satu halaman.';
+    const base = { ...createDefaultSettings(), paperSize: 'A4' as const };
+    // Without bank rows the stamp is taller than what is left below the signer lines.
+    const fitsOnlyWithoutStamp = Array.from({ length: 60 }, (_, n) => ({
+      ...ALPHA_AGRO_SAMPLE,
+      bank: { bankName: '', accountName: '', accountNumber: '' },
+      shipper: Array.from({ length: n + 1 }, (_, i) => `LINE ${i}`).join('\n'),
+    })).some(
+      (draft) =>
+        !buildInvoiceView(draft, base).warnings.includes(overflow) &&
+        buildInvoiceView(draft, { ...base, letterheadAndStamp: true }).warnings.includes(overflow),
+    );
+    expect(fitsOnlyWithoutStamp).toBe(true);
+  });
+});

@@ -19,6 +19,7 @@ import { formatAccountingNumber, formatAccountingParentheses } from './formatRup
 import { formatQuantityText } from './quantity';
 import { terbilangRupiah } from './terbilang';
 import { computeTotals } from './totals';
+import { LETTERHEAD_PRINTED_UNITS, STAMP_HEIGHT_PT } from '../pdf/stationery';
 
 const ROW_UNIT_PT = 15;
 const VERTICAL_MARGINS_PT = 2 * 0.75 * 72; // 108 pt
@@ -280,11 +281,23 @@ export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): In
     { label: TEMPLATE_LABELS.accountNo, value: draft.bank.accountNumber.trim() },
   ].filter((row) => row.value !== '');
 
-  const footerUnits = 3;
-  const bankUnits = bankRows.length > 0 ? bankRows.length + 1 : 0;
+  const letterheadAndStamp = settings.letterheadAndStamp === true;
+  // A printed letterhead brings its own height; the adjustable space is for pre-printed paper.
+  const letterheadUnits = letterheadAndStamp ? LETTERHEAD_PRINTED_UNITS : settings.letterheadUnits;
+
+  const signerUnits = 2;
+  let footerUnits = 3;
+  let bankUnits = bankRows.length > 0 ? bankRows.length + 1 : 0;
+  if (letterheadAndStamp) {
+    // The stamp hangs below the signer lines, beside the bank rows, and needs at least its height.
+    const belowSignerUnits = footerUnits - signerUnits + bankUnits;
+    const stampUnits = Math.ceil(STAMP_HEIGHT_PT / ROW_UNIT_PT);
+    footerUnits = signerUnits + Math.max(belowSignerUnits, stampUnits);
+    bankUnits = 0;
+  }
 
   const estimatedUnits =
-    settings.letterheadUnits +
+    letterheadUnits +
     headerUnits +
     detailUnits +
     feeUnits +
@@ -305,7 +318,8 @@ export function buildInvoiceView(draft: InvoiceDraft, settings: AppSettings): In
   return {
     page: {
       size: settings.paperSize,
-      letterheadUnits: settings.letterheadUnits,
+      letterheadUnits,
+      letterheadAndStamp,
     },
     header: {
       messrs,

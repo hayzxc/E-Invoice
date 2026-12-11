@@ -44,6 +44,7 @@ export function createDefaultSettings(): AppSettings {
     pphRateBps: DEFAULT_PPH_RATE_BPS,
     paperSize: 'LEGAL',
     letterheadUnits: DEFAULT_LETTERHEAD_UNITS,
+    letterheadAndStamp: false,
     presets: DEFAULT_PRESETS.map((preset) => ({
       ...preset,
       suggestedPriceByContainer: preset.suggestedPriceByContainer

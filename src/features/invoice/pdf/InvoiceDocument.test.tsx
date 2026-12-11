@@ -142,3 +142,20 @@ describe('InvoiceDocument container / seal grid', () => {
     expect(printed).toBe('WHSU2443494/\nWHA1859629');
   });
 });
+
+describe('InvoiceDocument letterhead and stamp', () => {
+  function imageSources(letterheadAndStamp: boolean) {
+    const view = buildInvoiceView(ALPHA_AGRO_SAMPLE, { ...settings, letterheadAndStamp });
+    return findElements(InvoiceDocument({ view }), (element) => 'src' in element.props).map(
+      (element) => element.props.src,
+    );
+  }
+
+  it('prints no letterhead or stamp image when switched off', () => {
+    expect(imageSources(false)).toEqual([]);
+  });
+
+  it('prints the letterhead and the stamp when switched on', () => {
+    expect(imageSources(true)).toEqual(['/kop-surat.png', '/stempel.png']);
+  });
+});
