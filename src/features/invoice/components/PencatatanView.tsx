@@ -120,11 +120,14 @@ function EditableCell({
   value,
   label,
   placeholder,
+  readOnly = false,
   onSave,
 }: {
   value: string;
   label: string;
   placeholder?: string;
+  /** Plain text for a VIEWER account. */
+  readOnly?: boolean;
   onSave: (nextValue: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -134,6 +137,10 @@ function EditableCell({
   useEffect(() => {
     setDraft(value);
   }, [value]);
+
+  if (readOnly) {
+    return <span className="block px-1.5 py-1 text-[12px]">{value || '—'}</span>;
+  }
 
   const commit = async () => {
     setEditing(false);
@@ -229,7 +236,14 @@ function LedgerEmptyState({
   );
 }
 
-export function PencatatanView({ userDisplayName }: { userDisplayName: string }) {
+export function PencatatanView({
+  userDisplayName,
+  readOnly = false,
+}: {
+  userDisplayName: string;
+  /** A VIEWER account: the ledger is shown without any way to change it. */
+  readOnly?: boolean;
+}) {
   // The URL query string is the source of truth for the filters, so a refresh or a shared link
   // shows the same page. The default month is fixed for the lifetime of the view.
   const searchParams = useSearchParams();
@@ -604,7 +618,8 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
   const containerTotals = recapMode ? recap.summary : totals;
   const grandTotal = recapMode ? recap.summary.grandTotal : ledger.summary.grandTotal;
   const feeColSpan = feeColumns.length + (showPpnCol ? 1 : 0) + (showPphCol ? 1 : 0);
-  const totalColCount = 16 + feeColSpan;
+  // The AKSI column is left out for a read-only account.
+  const totalColCount = (readOnly ? 15 : 16) + feeColSpan;
   const hasActiveFilter =
     period.mode !== 'all' || taxFilter !== 'all' || statusFilter !== 'ALL' || Boolean(query);
 
@@ -614,6 +629,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
         activePage="pencatatan"
         statusText={`${totalCount} transaksi`}
         userDisplayName={userDisplayName}
+        viewerOnly={readOnly}
       />
 
       {sessionExpired ? <SessionExpiredNotice /> : null}
@@ -873,6 +889,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
             onToggle={toggleCustomer}
             onRetry={(customerKey) => getDetailsLoader().load(customerKey)}
             savingIds={savingIds}
+            readOnly={readOnly}
             onChangePaymentStatus={(row, request) => void handleChangePaymentStatus(row, request)}
             onDelete={setDeleteTarget}
             emptyState={
@@ -973,13 +990,15 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                       >
                         TOTAL
                       </th>
-                      <th
-                        rowSpan={2}
-                        scope="col"
-                        className="border-b border-[var(--border)] px-2.5 py-2 text-center"
-                      >
-                        AKSI
-                      </th>
+                      {readOnly ? null : (
+                        <th
+                          rowSpan={2}
+                          scope="col"
+                          className="border-b border-[var(--border)] px-2.5 py-2 text-center"
+                        >
+                          AKSI
+                        </th>
+                      )}
                     </tr>
                     <tr className="bg-slate-50 text-[11px] font-semibold uppercase text-slate-600">
                       <th
@@ -1088,6 +1107,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                                 isRevised={row.isRevised}
                                 payment={row.payment}
                                 busy={savingIds.has(row.id)}
+                                readOnly={readOnly}
                                 onChange={(request) => void handleChangePaymentStatus(row, request)}
                               />
                             </td>
@@ -1099,6 +1119,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                                 label={`Customer untuk invoice ${row.invoiceNo}`}
                                 value={row.customer}
                                 placeholder="Customer..."
+                                readOnly={readOnly}
                                 onSave={(val) => handlePatchRow(row.id, { customerName: val })}
                               />
                             </td>
@@ -1113,6 +1134,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                                 label={`Keterangan untuk invoice ${row.invoiceNo}`}
                                 value={row.ket}
                                 placeholder="F,B.DEPO..."
+                                readOnly={readOnly}
                                 onSave={(val) => handlePatchRow(row.id, { ket: val })}
                               />
                             </td>
@@ -1133,6 +1155,7 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                                 label={`Catatan TBK untuk invoice ${row.invoiceNo}`}
                                 value={row.tbk}
                                 placeholder="Catatan..."
+                                readOnly={readOnly}
                                 onSave={(val) => handlePatchRow(row.id, { tbk: val })}
                               />
                             </td>
@@ -1157,9 +1180,11 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                             <td className="border-r border-b border-[var(--border)] px-3 py-1.5 text-right font-semibold tabular-nums whitespace-nowrap">
                               {formatMoneyCell(row.grandTotal)}
                             </td>
-                            <td className="border-b border-[var(--border)] px-2 py-1.5 text-center whitespace-nowrap">
-                              <InvoiceRowActions row={row} onDelete={setDeleteTarget} />
-                            </td>
+                            {readOnly ? null : (
+                              <td className="border-b border-[var(--border)] px-2 py-1.5 text-center whitespace-nowrap">
+                                <InvoiceRowActions row={row} onDelete={setDeleteTarget} />
+                              </td>
+                            )}
                           </tr>
                         );
                       })
@@ -1215,7 +1240,9 @@ export function PencatatanView({ userDisplayName }: { userDisplayName: string })
                         <td className="border-t border-r border-[var(--border)] px-3 py-2 text-right text-[var(--accent)] tabular-nums whitespace-nowrap">
                           {formatMoneyCell(totals.grandTotal)}
                         </td>
-                        <td className="border-t border-[var(--border)] px-2 py-2" />
+                        {readOnly ? null : (
+                          <td className="border-t border-[var(--border)] px-2 py-2" />
+                        )}
                       </tr>
                     </tfoot>
                   ) : null}

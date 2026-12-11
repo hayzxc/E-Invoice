@@ -19,7 +19,14 @@ export async function loginWithPassword(db: PrismaClient, input: LoginInput): Pr
 
   const user = await db.user.findUnique({
     where: { username: input.username },
-    select: { id: true, username: true, displayName: true, passwordHash: true, isActive: true },
+    select: {
+      id: true,
+      username: true,
+      displayName: true,
+      role: true,
+      passwordHash: true,
+      isActive: true,
+    },
   });
   const passwordMatches = await verifyPassword(input.password, user?.passwordHash ?? null);
   if (!user || !passwordMatches || !user.isActive) {
@@ -35,7 +42,7 @@ export async function loginWithPassword(db: PrismaClient, input: LoginInput): Pr
 
   return {
     ok: true,
-    user: { id: user.id, username: user.username, displayName: user.displayName },
+    user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role },
     rawToken,
     expiresAt,
   };
@@ -54,7 +61,9 @@ export async function authenticateSessionToken(
     select: {
       id: true,
       expiresAt: true,
-      user: { select: { id: true, username: true, displayName: true, isActive: true } },
+      user: {
+        select: { id: true, username: true, displayName: true, role: true, isActive: true },
+      },
     },
   });
   if (!session || session.expiresAt.getTime() <= Date.now()) {
@@ -64,8 +73,8 @@ export async function authenticateSessionToken(
     return { ok: false, reason: 'USER_INACTIVE' };
   }
 
-  const { id, username, displayName } = session.user;
-  return { ok: true, user: { id, username, displayName }, sessionId: session.id };
+  const { id, username, displayName, role } = session.user;
+  return { ok: true, user: { id, username, displayName, role }, sessionId: session.id };
 }
 
 export async function revokeSessionByToken(db: PrismaClient, rawToken: string): Promise<void> {

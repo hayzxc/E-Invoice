@@ -8,7 +8,7 @@ vi.mock('@/lib/prisma', () => ({ prisma: {} }));
 vi.mock('@/features/invoice/server/paymentStatusService');
 vi.mock('@/features/auth/server/authService', () => ({ authenticateSessionToken: vi.fn() }));
 
-const ADMIN = { id: 'u1', username: 'admin1', displayName: 'Admin Satu' };
+const ADMIN = { id: 'u1', username: 'admin1', displayName: 'Admin Satu', role: 'ADMIN' as const };
 const AUTH_HEADERS = { cookie: 'einvoice_session=raw-token', origin: 'http://localhost' };
 const context = { params: Promise.resolve({ id: 'inv-1' }) };
 
@@ -34,6 +34,19 @@ beforeEach(() => {
 });
 
 describe('PATCH /api/invoices/[id]/status', () => {
+  it('refuses a VIEWER account with 403 and never calls the service', async () => {
+    vi.mocked(authenticateSessionToken).mockResolvedValue({
+      ok: true,
+      user: { ...ADMIN, role: 'VIEWER' },
+      sessionId: 's2',
+    });
+
+    const res = await PATCH(patch({ paymentStatus: 'UNPAID', paymentVersion: 0 }), context);
+
+    expect(res.status).toBe(403);
+    expect(service.updatePaymentStatus).not.toHaveBeenCalled();
+  });
+
   it('returns the new payment state', async () => {
     vi.mocked(service.updatePaymentStatus).mockResolvedValue({
       ok: true,

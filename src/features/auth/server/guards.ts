@@ -4,6 +4,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { assertSameOrigin } from '../csrf';
 import { SESSION_EXPIRED_MESSAGE } from '../messages';
+import { VIEWER_FORBIDDEN_MESSAGE, VIEWER_HOME_PATH, isViewer } from '../roles';
 import type { AuthenticatedUser } from '../types';
 import { authenticateSessionToken } from './authService';
 import { SESSION_COOKIE_NAME } from './sessionCookie';
@@ -46,6 +47,25 @@ export async function requireAuthenticatedUser(req: NextRequest): Promise<ApiAut
   };
 }
 
+/**
+ * Route Handler guard for everything but reading the ledger: a VIEWER session is refused with
+ * 403, so a read-only account cannot write, delete or open the editor's data even by calling the
+ * API directly.
+ */
+export async function requireAdminUser(req: NextRequest): Promise<ApiAuthResult> {
+  const auth = await requireAuthenticatedUser(req);
+  if (auth.ok && isViewer(auth.user)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { code: 'FORBIDDEN', error: VIEWER_FORBIDDEN_MESSAGE },
+        { status: 403 },
+      ),
+    };
+  }
+  return auth;
+}
+
 /** Server Component lookup of the user behind the session cookie, verified in the DB. */
 export async function getPageUser(): Promise<AuthenticatedUser | null> {
   const cookieStore = await cookies();
@@ -61,6 +81,15 @@ export async function requirePageUser(currentPath: string): Promise<Authenticate
   const user = await getPageUser();
   if (!user) {
     redirect(`/login?next=${encodeURIComponent(safeNextPath(currentPath))}`);
+  }
+  return user;
+}
+
+/** Server Component guard for the admin-only pages: a VIEWER is sent to the ledger instead. */
+export async function requireAdminPage(currentPath: string): Promise<AuthenticatedUser> {
+  const user = await requirePageUser(currentPath);
+  if (isViewer(user)) {
+    redirect(VIEWER_HOME_PATH);
   }
   return user;
 }

@@ -1,6 +1,7 @@
 // Provisions the admin accounts. Plain JavaScript so it runs with bare Node, no TS toolchain.
 // Usage (reads DATABASE_URL from .env):
 //   npm run admin -- create <username> "<Display Name>"
+//   npm run admin -- create-viewer <username> "<Display Name>"   (read-only: Pencatatan only)
 //   npm run admin -- set-password <username>
 //   npm run admin -- deactivate <username>
 //   npm run admin -- activate <username>
@@ -126,10 +127,15 @@ async function setActive(db, username, isActive) {
   }
 }
 
-/** @param {pg.Client} db @param {string[]} args */
-async function run(db, [command, rawUsername, displayName]) {
+/**
+ * @param {Pick<pg.Client, 'query'>} db
+ * @param {string[]} args
+ */
+export async function run(db, [command, rawUsername, displayName]) {
   switch (command) {
-    case 'create': {
+    case 'create':
+    case 'create-viewer': {
+      const role = command === 'create-viewer' ? 'VIEWER' : 'ADMIN';
       const username = requireUsername(rawUsername);
       const name = displayName?.trim();
       if (!name) {
@@ -137,14 +143,16 @@ async function run(db, [command, rawUsername, displayName]) {
       }
       const passwordHash = await hashPassword(await readNewPassword());
       const result = await db.query(
-        `INSERT INTO "User" ("id", "username", "displayName", "passwordHash", "isActive", "updatedAt")
-         VALUES ($1, $2, $3, $4, true, NOW()) ON CONFLICT ("username") DO NOTHING`,
-        [randomUUID(), username, name, passwordHash],
+        `INSERT INTO "User" ("id", "username", "displayName", "passwordHash", "role", "isActive", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, true, NOW()) ON CONFLICT ("username") DO NOTHING`,
+        [randomUUID(), username, name, passwordHash, role],
       );
       if (result.rowCount === 0) {
-        throw new Error(`Admin "${username}" sudah ada. Gunakan set-password.`);
+        throw new Error(`Akun "${username}" sudah ada. Gunakan set-password.`);
       }
-      return `Admin "${username}" dibuat.`;
+      return role === 'VIEWER'
+        ? `Akun pelihat "${username}" dibuat (hanya bisa melihat Pencatatan).`
+        : `Admin "${username}" dibuat.`;
     }
     case 'set-password': {
       const username = requireUsername(rawUsername);
@@ -179,19 +187,20 @@ async function run(db, [command, rawUsername, displayName]) {
     }
     case 'list': {
       const { rows } = await db.query(
-        'SELECT "username", "displayName", "isActive" FROM "User" ORDER BY "username"',
+        'SELECT "username", "displayName", "role", "isActive" FROM "User" ORDER BY "username"',
       );
       return rows.length === 0
         ? 'Belum ada admin.'
         : rows
             .map(
-              (u) => `${u.isActive ? 'aktif   ' : 'nonaktif'}  ${u.username}  (${u.displayName})`,
+              (u) =>
+                `${u.isActive ? 'aktif   ' : 'nonaktif'}  ${u.role === 'VIEWER' ? 'pelihat' : 'admin  '}  ${u.username}  (${u.displayName})`,
             )
             .join('\n');
     }
     default:
       throw new Error(
-        'Perintah: create <username> "<Nama>" | set-password <username> | deactivate <username> | activate <username> | list',
+        'Perintah: create <username> "<Nama>" | create-viewer <username> "<Nama>" | set-password <username> | deactivate <username> | activate <username> | list',
       );
   }
 }

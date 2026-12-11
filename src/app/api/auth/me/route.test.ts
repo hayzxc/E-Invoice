@@ -6,7 +6,7 @@ import { GET } from './route';
 vi.mock('@/lib/prisma', () => ({ prisma: {} }));
 vi.mock('@/features/auth/server/authService', () => ({ authenticateSessionToken: vi.fn() }));
 
-const user = { id: 'u1', username: 'admin1', displayName: 'Admin Satu' };
+const user = { id: 'u1', username: 'admin1', displayName: 'Admin Satu', role: 'ADMIN' as const };
 
 function me(cookie?: string) {
   return new NextRequest('http://localhost/api/auth/me', { headers: cookie ? { cookie } : {} });

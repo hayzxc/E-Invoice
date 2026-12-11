@@ -1,13 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuthenticatedUser } from '@/features/auth/server/guards';
+import { requireAdminUser } from '@/features/auth/server/guards';
 import { importFeeTemplatesRequestSchema } from '@/features/invoice/schema';
 import { importFeeTemplates } from '@/features/invoice/server/feeTemplateService';
 
 // Adds packages from this browser or a backup file to the session's account; names the account
 // already has are skipped, never overwritten.
 export async function POST(req: NextRequest) {
-  const auth = await requireAuthenticatedUser(req);
+  const auth = await requireAdminUser(req);
   if (!auth.ok) {
     return auth.response;
   }

@@ -12,7 +12,7 @@ vi.mock('@/lib/prisma', () => ({ prisma: {} }));
 vi.mock('@/features/invoice/server/invoiceService');
 vi.mock('@/features/auth/server/authService', () => ({ authenticateSessionToken: vi.fn() }));
 
-const ADMIN = { id: 'u1', username: 'admin1', displayName: 'Admin Satu' };
+const ADMIN = { id: 'u1', username: 'admin1', displayName: 'Admin Satu', role: 'ADMIN' as const };
 const AUTH_HEADERS = { cookie: 'einvoice_session=raw-token', origin: 'http://localhost' };
 
 function get(url: string, headers: Record<string, string> = AUTH_HEADERS) {
@@ -54,6 +54,19 @@ beforeEach(() => {
 });
 
 describe('GET /api/invoices', () => {
+  it('lets a VIEWER account read the ledger', async () => {
+    vi.mocked(authenticateSessionToken).mockResolvedValue({
+      ok: true,
+      user: { ...ADMIN, role: 'VIEWER' },
+      sessionId: 's2',
+    });
+    vi.mocked(service.listInvoicesPaginated).mockResolvedValue(emptyPage);
+
+    const res = await GET(get('http://localhost/api/invoices?month=2026-11'));
+
+    expect(res.status).toBe(200);
+  });
+
   it('passes the validated query to the paginated service', async () => {
     vi.mocked(service.listInvoicesPaginated).mockResolvedValue(emptyPage);
 
@@ -111,6 +124,19 @@ describe('GET /api/invoices', () => {
 });
 
 describe('POST /api/invoices', () => {
+  it('refuses a VIEWER account with 403 and never creates an invoice', async () => {
+    vi.mocked(authenticateSessionToken).mockResolvedValue({
+      ok: true,
+      user: { ...ADMIN, role: 'VIEWER' },
+      sessionId: 's2',
+    });
+
+    const response = await POST(post(JSON.stringify({})));
+
+    expect(response.status).toBe(403);
+    expect(service.createInvoiceFirstWins).not.toHaveBeenCalled();
+  });
+
   it('creates a new invoice with 201 and returns the assigned number', async () => {
     const created = {
       row: sampleRow(),

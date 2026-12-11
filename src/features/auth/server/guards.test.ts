@@ -1,13 +1,13 @@
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { authenticateSessionToken } from './authService';
-import { requireAuthenticatedUser, safeNextPath } from './guards';
+import { requireAdminUser, requireAuthenticatedUser, safeNextPath } from './guards';
 import { SESSION_COOKIE_NAME } from './sessionCookie';
 
 vi.mock('@/lib/prisma', () => ({ prisma: {} }));
 vi.mock('./authService', () => ({ authenticateSessionToken: vi.fn() }));
 
-const user = { id: 'u1', username: 'admin1', displayName: 'Admin Satu' };
+const user = { id: 'u1', username: 'admin1', displayName: 'Admin Satu', role: 'ADMIN' as const };
 
 function request(cookie?: string) {
   return new NextRequest('http://localhost/api/invoices', {
@@ -70,6 +70,46 @@ describe('requireAuthenticatedUser', () => {
     });
 
     expect((await requireAuthenticatedUser(req)).ok).toBe(false);
+  });
+});
+
+describe('requireAdminUser', () => {
+  const viewer = { ...user, id: 'u2', username: 'pelihat', role: 'VIEWER' as const };
+
+  it('lets an ADMIN session through', async () => {
+    vi.mocked(authenticateSessionToken).mockResolvedValue({ ok: true, user, sessionId: 's1' });
+
+    const auth = await requireAdminUser(request(`${SESSION_COOKIE_NAME}=raw-token`));
+
+    expect(auth).toEqual({ ok: true, user, sessionId: 's1' });
+  });
+
+  it('refuses a VIEWER session with 403', async () => {
+    vi.mocked(authenticateSessionToken).mockResolvedValue({
+      ok: true,
+      user: viewer,
+      sessionId: 's2',
+    });
+
+    const auth = await requireAdminUser(request(`${SESSION_COOKIE_NAME}=raw-token`));
+
+    expect(auth.ok).toBe(false);
+    if (auth.ok) return;
+    expect(auth.response.status).toBe(403);
+    expect(await auth.response.json()).toEqual({
+      code: 'FORBIDDEN',
+      error: 'Akun pelihat hanya dapat melihat pencatatan.',
+    });
+  });
+
+  it('still answers a missing session with 401', async () => {
+    vi.mocked(authenticateSessionToken).mockResolvedValue({ ok: false, reason: 'MISSING_COOKIE' });
+
+    const auth = await requireAdminUser(request());
+
+    expect(auth.ok).toBe(false);
+    if (auth.ok) return;
+    expect(auth.response.status).toBe(401);
   });
 });
 

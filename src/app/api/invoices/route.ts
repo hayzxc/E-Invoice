@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuthenticatedUser } from '@/features/auth/server/guards';
+import { requireAdminUser, requireAuthenticatedUser } from '@/features/auth/server/guards';
 import { createInvoiceRequestSchema, listInvoicesQuerySchema } from '@/features/invoice/schema';
 import {
   createInvoiceFirstWins,
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAuthenticatedUser(req);
+  const auth = await requireAdminUser(req);
   if (!auth.ok) {
     return auth.response;
   }

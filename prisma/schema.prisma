@@ -60,6 +60,8 @@ model User {
   preparerInitials String?
   passwordHash String
   isActive     Boolean   @default(true)
+  // VIEWER may only read the Pencatatan ledger; every existing account stays ADMIN.
+  role         UserRole  @default(ADMIN)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   sessions     Session[]
@@ -78,6 +80,11 @@ model Session {
 
   @@index([userId])
   @@index([expiresAt])
+}
+
+enum UserRole {
+  ADMIN
+  VIEWER
 }
 
 enum PaymentStatus {

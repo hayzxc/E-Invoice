@@ -69,12 +69,15 @@ export function PaymentStatusControl({
   isRevised,
   payment,
   busy,
+  readOnly = false,
   onChange,
 }: {
   invoiceNo: string;
   isRevised: boolean;
   payment: PaymentState;
   busy: boolean;
+  /** Shows the status without a way to change it (VIEWER accounts). */
+  readOnly?: boolean;
   onChange: (request: UpdatePaymentStatusRequest) => void;
 }) {
   const [edit, setEdit] = useState<EditState>({ mode: 'idle' });
@@ -190,7 +193,7 @@ export function PaymentStatusControl({
   // Re-picking the selected option fires no change event, so correcting the stored date of a
   // PARTIAL or PAID invoice needs its own entry point.
   const renderEditDateButton = (status: DatedPaymentStatus) =>
-    edit.mode === 'idle' ? (
+    edit.mode === 'idle' && !readOnly ? (
       <button
         type="button"
         disabled={busy}
@@ -221,29 +224,38 @@ export function PaymentStatusControl({
         ) : null}
       </div>
 
-      <div className="inline-flex items-center gap-1">
-        <select
-          ref={selectRef}
-          aria-label={`Status pembayaran invoice ${invoiceNo}`}
-          value={selectValue}
-          disabled={busy}
-          onChange={(e) => handleSelect(e.target.value)}
-          className={`h-7 rounded-[4px] border bg-[var(--surface)] px-1.5 text-[11px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-wait disabled:opacity-60 ${SELECT_TONE[selectValue]}`}
+      {readOnly ? (
+        <span
+          aria-label={`Status pembayaran invoice ${invoiceNo}: ${PAYMENT_STATUS_LABELS[payment.paymentStatus]}`}
+          className={`inline-flex h-7 items-center rounded-[4px] border bg-[var(--surface)] px-1.5 text-[11px] font-medium ${SELECT_TONE[payment.paymentStatus]}`}
         >
-          {STATUS_OPTIONS.map((status) => (
-            <option key={status} value={status}>
-              {PAYMENT_STATUS_LABELS[status]}
-            </option>
-          ))}
-        </select>
-        {busy ? (
-          <Loader2
-            className="h-3.5 w-3.5 animate-spin text-[var(--muted)]"
-            role="img"
-            aria-label="Menyimpan status"
-          />
-        ) : null}
-      </div>
+          {PAYMENT_STATUS_LABELS[payment.paymentStatus]}
+        </span>
+      ) : (
+        <div className="inline-flex items-center gap-1">
+          <select
+            ref={selectRef}
+            aria-label={`Status pembayaran invoice ${invoiceNo}`}
+            value={selectValue}
+            disabled={busy}
+            onChange={(e) => handleSelect(e.target.value)}
+            className={`h-7 rounded-[4px] border bg-[var(--surface)] px-1.5 text-[11px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-wait disabled:opacity-60 ${SELECT_TONE[selectValue]}`}
+          >
+            {STATUS_OPTIONS.map((status) => (
+              <option key={status} value={status}>
+                {PAYMENT_STATUS_LABELS[status]}
+              </option>
+            ))}
+          </select>
+          {busy ? (
+            <Loader2
+              className="h-3.5 w-3.5 animate-spin text-[var(--muted)]"
+              role="img"
+              aria-label="Menyimpan status"
+            />
+          ) : null}
+        </div>
+      )}
 
       {edit.mode === 'pickingDate' ? renderDateForm(edit.form) : null}
 

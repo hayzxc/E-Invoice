@@ -18,7 +18,7 @@ function get(url: string, headers: Record<string, string> = AUTH_HEADERS) {
 function signInAs(username: string) {
   vi.mocked(authenticateSessionToken).mockResolvedValue({
     ok: true,
-    user: { id: `id-${username}`, username, displayName: username },
+    user: { id: `id-${username}`, username, displayName: username, role: 'ADMIN' as const },
     sessionId: 's1',
   });
 }

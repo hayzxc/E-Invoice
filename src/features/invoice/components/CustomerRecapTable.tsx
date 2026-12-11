@@ -34,6 +34,8 @@ function formatContainers({
 }
 
 type RowHandlers = {
+  /** A VIEWER account: payment status is shown, never changed, and the actions are left out. */
+  readOnly: boolean;
   savingIds: ReadonlySet<string>;
   onChangePaymentStatus: (row: PencatatanRow, request: UpdatePaymentStatusRequest) => void;
   onDelete: (row: PencatatanRow) => void;
@@ -43,6 +45,7 @@ type RowHandlers = {
 function CustomerInvoiceList({
   customerName,
   rows,
+  readOnly,
   savingIds,
   onChangePaymentStatus,
   onDelete,
@@ -70,9 +73,11 @@ function CustomerInvoiceList({
           <th scope="col" className={`${TH} text-right`}>
             Total
           </th>
-          <th scope="col" className={`${TH} text-center`}>
-            Aksi
-          </th>
+          {readOnly ? null : (
+            <th scope="col" className={`${TH} text-center`}>
+              Aksi
+            </th>
+          )}
         </tr>
       </thead>
       <tbody>
@@ -84,6 +89,7 @@ function CustomerInvoiceList({
                 isRevised={row.isRevised}
                 payment={row.payment}
                 busy={savingIds.has(row.id)}
+                readOnly={readOnly}
                 onChange={(request) => onChangePaymentStatus(row, request)}
               />
             </td>
@@ -98,9 +104,11 @@ function CustomerInvoiceList({
             <td className={`${TD} text-right font-semibold tabular-nums whitespace-nowrap`}>
               {formatMoneyCell(row.grandTotal)}
             </td>
-            <td className={`${TD} text-center whitespace-nowrap`}>
-              <InvoiceRowActions row={row} onDelete={onDelete} />
-            </td>
+            {readOnly ? null : (
+              <td className={`${TD} text-center whitespace-nowrap`}>
+                <InvoiceRowActions row={row} onDelete={onDelete} />
+              </td>
+            )}
           </tr>
         ))}
       </tbody>

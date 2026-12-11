@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuthenticatedUser } from '@/features/auth/server/guards';
+import { requireAdminUser } from '@/features/auth/server/guards';
 import {
   MAX_FEE_TEMPLATES_PER_USER,
   saveFeeTemplateRequestSchema,
@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 
 // Fee packages are private: the account always comes from the session, never from the request.
 export async function GET(req: NextRequest) {
-  const auth = await requireAuthenticatedUser(req);
+  const auth = await requireAdminUser(req);
   if (!auth.ok) {
     return auth.response;
   }
@@ -24,9 +24,9 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// requireAuthenticatedUser runs assertSameOrigin first, so a cross-origin POST is refused (403).
+// requireAdminUser runs assertSameOrigin first, so a cross-origin POST is refused (403).
 export async function POST(req: NextRequest) {
-  const auth = await requireAuthenticatedUser(req);
+  const auth = await requireAdminUser(req);
   if (!auth.ok) {
     return auth.response;
   }

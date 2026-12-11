@@ -11,7 +11,7 @@ vi.mock('@/lib/prisma', () => ({ prisma: {} }));
 vi.mock('@/features/invoice/server/feeTemplateService');
 vi.mock('@/features/auth/server/authService', () => ({ authenticateSessionToken: vi.fn() }));
 
-const EVA = { id: 'u-eva', username: 'eva', displayName: 'Eva' };
+const EVA = { id: 'u-eva', username: 'eva', displayName: 'Eva', role: 'ADMIN' as const };
 const AUTH_HEADERS = { cookie: 'einvoice_session=raw-token', origin: 'http://localhost' };
 
 const TEMPLATE_INPUT = {

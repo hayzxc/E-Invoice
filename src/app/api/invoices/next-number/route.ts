@@ -1,13 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuthenticatedUser } from '@/features/auth/server/guards';
+import { requireAdminUser } from '@/features/auth/server/guards';
 import { nextInvoiceNumberQuerySchema } from '@/features/invoice/schema';
 import { previewNextInvoiceNumber } from '@/features/invoice/server/invoiceService';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAuthenticatedUser(req);
+  const auth = await requireAdminUser(req);
   if (!auth.ok) {
     return auth.response;
   }

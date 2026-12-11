@@ -30,13 +30,16 @@ describe.skipIf(!testDatabaseUrl)('authService against PostgreSQL', () => {
     await db.user.deleteMany();
   });
 
-  async function createUser(overrides: { username?: string; isActive?: boolean } = {}) {
+  async function createUser(
+    overrides: { username?: string; isActive?: boolean; role?: 'ADMIN' | 'VIEWER' } = {},
+  ) {
     return db.user.create({
       data: {
         username: overrides.username ?? 'admin1',
         displayName: 'Admin Satu',
         passwordHash: await hashPassword(password),
         isActive: overrides.isActive ?? true,
+        ...(overrides.role ? { role: overrides.role } : {}),
       },
     });
   }
@@ -54,7 +57,12 @@ describe.skipIf(!testDatabaseUrl)('authService against PostgreSQL', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.user).toEqual({ id: user.id, username: 'admin1', displayName: 'Admin Satu' });
+      expect(result.user).toEqual({
+        id: user.id,
+        username: 'admin1',
+        displayName: 'Admin Satu',
+        role: 'ADMIN' as const,
+      });
       const [session] = await db.session.findMany();
       expect(session?.tokenHash).toBe(hashSessionToken(result.rawToken));
       expect(session?.tokenHash).not.toBe(result.rawToken);
@@ -105,9 +113,25 @@ describe.skipIf(!testDatabaseUrl)('authService against PostgreSQL', () => {
 
       expect(result).toEqual({
         ok: true,
-        user: { id: user.id, username: 'admin1', displayName: 'Admin Satu' },
+        user: {
+          id: user.id,
+          username: 'admin1',
+          displayName: 'Admin Satu',
+          role: 'ADMIN' as const,
+        },
         sessionId: expect.any(String),
       });
+    });
+
+    it('carries the VIEWER role of a read-only account', async () => {
+      await createUser({ username: 'pelihat', role: 'VIEWER' });
+      const loggedIn = await login('pelihat');
+      if (!loggedIn.ok) throw new Error('login failed');
+
+      const result = await authenticateSessionToken(db, loggedIn.rawToken);
+
+      expect(loggedIn.user.role).toBe('VIEWER');
+      expect(result.ok && result.user.role).toBe('VIEWER');
     });
 
     it.each([undefined, ''])('reports MISSING_COOKIE for %j', async (token) => {

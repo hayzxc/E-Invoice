@@ -23,7 +23,7 @@ function patch(body: string, headers: Record<string, string> = AUTH_HEADERS) {
 function signedInAs(username: string) {
   vi.mocked(authenticateSessionToken).mockResolvedValue({
     ok: true,
-    user: { id: 'u1', username, displayName: username },
+    user: { id: 'u1', username, displayName: username, role: 'ADMIN' as const },
     sessionId: 's1',
   });
 }

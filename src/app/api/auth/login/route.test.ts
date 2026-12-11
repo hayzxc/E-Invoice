@@ -6,7 +6,7 @@ import { POST } from './route';
 vi.mock('@/lib/prisma', () => ({ prisma: {} }));
 vi.mock('@/features/auth/server/authService', () => ({ loginWithPassword: vi.fn() }));
 
-const user = { id: 'u1', username: 'admin1', displayName: 'Admin Satu' };
+const user = { id: 'u1', username: 'admin1', displayName: 'Admin Satu', role: 'ADMIN' as const };
 const RAW_TOKEN = 'raw-session-token-value';
 
 function login(

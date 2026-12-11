@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuthenticatedUser } from '@/features/auth/server/guards';
+import { requireAdminUser } from '@/features/auth/server/guards';
 import { patchInvoiceMetadataSchema, reviseInvoiceRequestSchema } from '@/features/invoice/schema';
 import {
   deleteInvoice,
@@ -25,7 +25,7 @@ function databaseError(operation: string, error: unknown, message: string) {
 }
 
 export async function GET(req: NextRequest, context: RouteContext) {
-  const auth = await requireAuthenticatedUser(req);
+  const auth = await requireAdminUser(req);
   if (!auth.ok) {
     return auth.response;
   }
@@ -39,7 +39,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
 }
 
 export async function PUT(req: NextRequest, context: RouteContext) {
-  const auth = await requireAuthenticatedUser(req);
+  const auth = await requireAdminUser(req);
   if (!auth.ok) {
     return auth.response;
   }
@@ -78,7 +78,7 @@ export async function PUT(req: NextRequest, context: RouteContext) {
 }
 
 export async function PATCH(req: NextRequest, context: RouteContext) {
-  const auth = await requireAuthenticatedUser(req);
+  const auth = await requireAdminUser(req);
   if (!auth.ok) {
     return auth.response;
   }
@@ -102,7 +102,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 }
 
 export async function DELETE(req: NextRequest, context: RouteContext) {
-  const auth = await requireAuthenticatedUser(req);
+  const auth = await requireAdminUser(req);
   if (!auth.ok) {
     return auth.response;
   }

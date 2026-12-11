@@ -1,11 +1,14 @@
 import path from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { verifyPassword } from './crypto';
 import { loginSchema } from './schema';
+
+type FakeDb = { query: (sql: string, params?: unknown[]) => Promise<{ rowCount: number }> };
 
 type ScriptModule = {
   hashPassword: (password: string) => Promise<string>;
   normalizeUsername: (value: string) => string | null;
+  run: (db: FakeDb, args: string[]) => Promise<string>;
 };
 
 function isScriptModule(mod: unknown): mod is ScriptModule {
@@ -15,7 +18,9 @@ function isScriptModule(mod: unknown): mod is ScriptModule {
     'hashPassword' in mod &&
     typeof mod.hashPassword === 'function' &&
     'normalizeUsername' in mod &&
-    typeof mod.normalizeUsername === 'function'
+    typeof mod.normalizeUsername === 'function' &&
+    'run' in mod &&
+    typeof mod.run === 'function'
   );
 }
 
@@ -47,4 +52,34 @@ describe('scripts/manage-admin.mjs', () => {
       expect(script.normalizeUsername(input)).toBe(parsed.success ? parsed.data : null);
     },
   );
+
+  describe('create / create-viewer', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    async function createWith(command: string) {
+      vi.stubEnv('ADMIN_PASSWORD', 'correct horse battery');
+      const query = vi.fn<FakeDb['query']>().mockResolvedValue({ rowCount: 1 });
+      const message = await script.run({ query }, [command, 'Pelihat.Satu', 'Pelihat Satu']);
+      const params = query.mock.calls[0]?.[1] ?? [];
+      return { message, params };
+    }
+
+    it('creates a read-only account with the VIEWER role', async () => {
+      const { message, params } = await createWith('create-viewer');
+
+      expect(params[1]).toBe('pelihat.satu');
+      expect(params[2]).toBe('Pelihat Satu');
+      expect(params[4]).toBe('VIEWER');
+      expect(message).toContain('pelihat');
+      expect(await verifyPassword('correct horse battery', String(params[3]))).toBe(true);
+    });
+
+    it('keeps create making a full ADMIN account', async () => {
+      const { params } = await createWith('create');
+
+      expect(params[4]).toBe('ADMIN');
+    });
+  });
 });

@@ -11,7 +11,7 @@ vi.mock('@/lib/prisma', () => ({ prisma: {} }));
 vi.mock('@/features/invoice/server/invoiceService');
 vi.mock('@/features/auth/server/authService', () => ({ authenticateSessionToken: vi.fn() }));
 
-const ADMIN = { id: 'u1', username: 'admin1', displayName: 'Admin Satu' };
+const ADMIN = { id: 'u1', username: 'admin1', displayName: 'Admin Satu', role: 'ADMIN' as const };
 const AUTH_HEADERS = { cookie: 'einvoice_session=raw-token', origin: 'http://localhost' };
 
 const context = { params: Promise.resolve({ id: 'inv-1' }) };

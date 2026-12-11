@@ -1,13 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { effectivePreparerInitials, preparerInitialsInputSchema } from '@/features/auth/profile';
-import { requireAuthenticatedUser } from '@/features/auth/server/guards';
+import { requireAdminUser } from '@/features/auth/server/guards';
 import { setSavedPreparerInitials } from '@/features/auth/server/profileService';
 
-// requireAuthenticatedUser runs assertSameOrigin first, so a cross-origin PATCH is refused (403).
+// requireAdminUser runs assertSameOrigin first, so a cross-origin PATCH is refused (403).
 // The user is always the session's owner: nobody can change another user's initials.
 export async function PATCH(req: NextRequest) {
-  const auth = await requireAuthenticatedUser(req);
+  const auth = await requireAdminUser(req);
   if (!auth.ok) {
     return auth.response;
   }

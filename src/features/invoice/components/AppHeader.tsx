@@ -17,10 +17,13 @@ export function AppHeader({
   activePage,
   statusText,
   userDisplayName,
+  viewerOnly = false,
 }: {
   activePage: 'invoice' | 'pallets' | 'pencatatan' | 'settings';
   statusText?: string;
   userDisplayName: string;
+  /** A read-only account: only the Pencatatan tab exists for it. */
+  viewerOnly?: boolean;
 }) {
   const router = useRouter();
   const [logoutState, setLogoutState] = useState<'idle' | 'pending' | 'failed'>('idle');
@@ -52,7 +55,7 @@ export function AppHeader({
       <div className="mx-auto flex min-h-14 max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2">
         <div className="flex flex-wrap items-center gap-5">
           <Link
-            href="/"
+            href={viewerOnly ? '/pencatatan' : '/'}
             className="flex items-center gap-2 rounded text-[15px] font-bold text-[var(--text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <FileText className="h-5 w-5 text-[var(--accent)]" aria-hidden="true" />
@@ -60,22 +63,28 @@ export function AppHeader({
           </Link>
 
           <nav aria-label="Navigasi utama" className="flex flex-wrap items-center gap-2">
-            <Link href="/" className={navItemClass(activePage === 'invoice')}>
-              <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
-              <span>Invoice Fumigasi</span>
-            </Link>
-            <Link href="/pallets" className={navItemClass(activePage === 'pallets')}>
-              <Package className="h-4 w-4" aria-hidden="true" />
-              <span>Invoice Pallet</span>
-            </Link>
+            {viewerOnly ? null : (
+              <>
+                <Link href="/" className={navItemClass(activePage === 'invoice')}>
+                  <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
+                  <span>Invoice Fumigasi</span>
+                </Link>
+                <Link href="/pallets" className={navItemClass(activePage === 'pallets')}>
+                  <Package className="h-4 w-4" aria-hidden="true" />
+                  <span>Invoice Pallet</span>
+                </Link>
+              </>
+            )}
             <Link href="/pencatatan" className={navItemClass(activePage === 'pencatatan')}>
               <ClipboardList className="h-4 w-4" aria-hidden="true" />
               <span>Pencatatan</span>
             </Link>
-            <Link href="/settings" className={navItemClass(activePage === 'settings')}>
-              <Settings className="h-4 w-4" aria-hidden="true" />
-              <span>Pengaturan</span>
-            </Link>
+            {viewerOnly ? null : (
+              <Link href="/settings" className={navItemClass(activePage === 'settings')}>
+                <Settings className="h-4 w-4" aria-hidden="true" />
+                <span>Pengaturan</span>
+              </Link>
+            )}
           </nav>
         </div>
 
@@ -96,6 +105,11 @@ export function AppHeader({
           <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--text)]">
             <UserRound className="h-4 w-4 text-[var(--muted)]" aria-hidden="true" />
             <span>{userDisplayName}</span>
+            {viewerOnly ? (
+              <span className="rounded-[4px] border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
+                Hanya lihat
+              </span>
+            ) : null}
           </span>
           <button
             type="button"

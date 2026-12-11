@@ -1,15 +1,15 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuthenticatedUser } from '@/features/auth/server/guards';
+import { requireAdminUser } from '@/features/auth/server/guards';
 import { fieldMemoryIdSchema } from '@/features/invoice/schema';
 import { deleteFieldMemory } from '@/features/invoice/server/fieldMemoryService';
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-// requireAuthenticatedUser runs assertSameOrigin first, so a cross-origin DELETE is refused (403)
+// requireAdminUser runs assertSameOrigin first, so a cross-origin DELETE is refused (403)
 // before the session is even looked up.
 export async function DELETE(req: NextRequest, context: RouteContext) {
-  const auth = await requireAuthenticatedUser(req);
+  const auth = await requireAdminUser(req);
   if (!auth.ok) {
     return auth.response;
   }
