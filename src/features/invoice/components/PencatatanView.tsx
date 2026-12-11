@@ -201,9 +201,12 @@ function EditableCell({
 function LedgerEmptyState({
   hasActiveFilter,
   onReset,
+  readOnly,
 }: {
   hasActiveFilter: boolean;
   onReset: () => void;
+  /** A viewer cannot create invoices, so it gets neither the hint nor the button. */
+  readOnly: boolean;
 }) {
   return (
     <div className="mx-auto flex max-w-md flex-col items-center gap-2">
@@ -212,7 +215,9 @@ function LedgerEmptyState({
       <p className="text-[12px] text-[var(--muted)]">
         {hasActiveFilter
           ? 'Tidak ada invoice yang cocok dengan filter atau pencarian saat ini.'
-          : 'Buat invoice lalu klik tombol Simpan agar otomatis tercatat di sini.'}
+          : readOnly
+            ? 'Belum ada invoice yang tercatat.'
+            : 'Buat invoice lalu klik tombol Simpan agar otomatis tercatat di sini.'}
       </p>
       <div className="mt-2 flex items-center gap-2">
         {hasActiveFilter ? (
@@ -224,13 +229,15 @@ function LedgerEmptyState({
             Reset Filter
           </button>
         ) : null}
-        <Link
-          href="/"
-          className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-3 text-[12px] font-medium text-white hover:bg-[#095973]"
-        >
-          <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Buat Invoice</span>
-        </Link>
+        {readOnly ? null : (
+          <Link
+            href="/"
+            className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-3 text-[12px] font-medium text-white hover:bg-[#095973]"
+          >
+            <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Buat Invoice</span>
+          </Link>
+        )}
       </div>
     </div>
   );
@@ -893,7 +900,11 @@ export function PencatatanView({
             onChangePaymentStatus={(row, request) => void handleChangePaymentStatus(row, request)}
             onDelete={setDeleteTarget}
             emptyState={
-              <LedgerEmptyState hasActiveFilter={hasActiveFilter} onReset={resetFilters} />
+              <LedgerEmptyState
+                hasActiveFilter={hasActiveFilter}
+                onReset={resetFilters}
+                readOnly={readOnly}
+              />
             }
           />
         ) : (
@@ -1079,6 +1090,7 @@ export function PencatatanView({
                           <LedgerEmptyState
                             hasActiveFilter={hasActiveFilter}
                             onReset={resetFilters}
+                            readOnly={readOnly}
                           />
                         </td>
                       </tr>
