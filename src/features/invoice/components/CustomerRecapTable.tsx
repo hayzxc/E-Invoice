@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import type { PaymentStatus } from '@/generated/prisma/enums';
 import { InvoiceRowActions } from './InvoiceRowActions';
 import { PaymentStatusControl } from './PaymentStatusControl';
-import { TableSkeleton } from './TableSkeleton';
+import { TableErrorRow, TableLoadingRow } from './TableStatusRow';
 import type { CustomerDetail, CustomerDetailsState } from '../client/customerDetails';
 import type { CustomerRecap, CustomerRecapEntry } from '../logic/customerRecap';
 import { formatDateCell, formatMoneyCell, formatRupiahFull } from '../logic/ledgerFormat';
@@ -182,6 +182,8 @@ export function CustomerRecapTable({
   details,
   onToggle,
   onRetry,
+  loadError,
+  onReload,
   emptyState,
   ...rowHandlers
 }: RowHandlers & {
@@ -192,11 +194,18 @@ export function CustomerRecapTable({
   details: CustomerDetailsState;
   onToggle: (customerKey: string) => void;
   onRetry: (customerKey: string) => void;
+  /** Why the recap failed to load; shown with a retry when there is nothing else to show. */
+  loadError: string | null;
+  onReload: () => void;
   emptyState: ReactNode;
 }) {
   const baseId = useId();
   const { groups, summary: totals } = recap;
-  const bodyState = ledgerBodyState(loading, groups.length);
+  const bodyState = ledgerBodyState({
+    loading,
+    failed: loadError !== null,
+    rowCount: groups.length,
+  });
 
   return (
     <section aria-labelledby={`${baseId}-title`}>
@@ -244,8 +253,10 @@ export function CustomerRecapTable({
               bodyState === 'rows' && loading ? 'opacity-60 transition-opacity' : undefined
             }
           >
-            {bodyState === 'skeleton' ? (
-              <TableSkeleton colCount={COLUMN_COUNT} />
+            {bodyState === 'loading' ? (
+              <TableLoadingRow colCount={COLUMN_COUNT} label="Memuat rekap per customer..." />
+            ) : bodyState === 'error' ? (
+              <TableErrorRow colCount={COLUMN_COUNT} message={loadError ?? ''} onRetry={onReload} />
             ) : bodyState === 'empty' ? (
               <tr>
                 <td colSpan={COLUMN_COUNT} className="px-4 py-14 text-center">

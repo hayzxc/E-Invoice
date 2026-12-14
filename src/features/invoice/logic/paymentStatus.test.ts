@@ -243,17 +243,23 @@ describe('keepNewerPayment', () => {
 });
 
 describe('ledgerBodyState', () => {
-  it('keeps the rows on screen during a reload so the scroll position survives', () => {
-    expect(ledgerBodyState(true, 12)).toBe('rows');
+  it('keeps the rows on screen during a reload or after it failed', () => {
+    expect(ledgerBodyState({ loading: true, failed: false, rowCount: 12 })).toBe('rows');
+    expect(ledgerBodyState({ loading: false, failed: true, rowCount: 12 })).toBe('rows');
   });
 
-  it('shows the skeleton only while nothing has loaded yet', () => {
-    expect(ledgerBodyState(true, 0)).toBe('skeleton');
+  it('shows the spinner, never the empty state, while nothing is on screen yet', () => {
+    expect(ledgerBodyState({ loading: true, failed: false, rowCount: 0 })).toBe('loading');
+    expect(ledgerBodyState({ loading: true, failed: true, rowCount: 0 })).toBe('loading');
+  });
+
+  it('shows the error state when the load failed with nothing to show', () => {
+    expect(ledgerBodyState({ loading: false, failed: true, rowCount: 0 })).toBe('error');
   });
 
   it('shows the empty state once a load returned no rows', () => {
-    expect(ledgerBodyState(false, 0)).toBe('empty');
-    expect(ledgerBodyState(false, 3)).toBe('rows');
+    expect(ledgerBodyState({ loading: false, failed: false, rowCount: 0 })).toBe('empty');
+    expect(ledgerBodyState({ loading: false, failed: false, rowCount: 3 })).toBe('rows');
   });
 });
 

@@ -96,15 +96,26 @@ export function keepNewerPayment(
   });
 }
 
-export type LedgerBodyState = 'skeleton' | 'empty' | 'rows';
+export type LedgerBodyState = 'loading' | 'error' | 'empty' | 'rows';
 
 /**
  * What the ledger table body shows. Rows already on screen stay during a reload: swapping them
- * for a short skeleton would shrink the scroll container and throw the admin back to the top.
+ * for a short spinner would shrink the scroll container and throw the admin back to the top.
+ * Without rows, a request in flight shows the spinner, never the empty state, and a failed one
+ * shows the error with a retry.
  */
-export function ledgerBodyState(loading: boolean, rowCount: number): LedgerBodyState {
+export function ledgerBodyState({
+  loading,
+  failed,
+  rowCount,
+}: {
+  loading: boolean;
+  failed: boolean;
+  rowCount: number;
+}): LedgerBodyState {
   if (rowCount > 0) return 'rows';
-  return loading ? 'skeleton' : 'empty';
+  if (loading) return 'loading';
+  return failed ? 'error' : 'empty';
 }
 
 /** The statuses saved together with a date the admin picks. */

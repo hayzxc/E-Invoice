@@ -23,7 +23,7 @@ import { CustomerRecapTable } from './CustomerRecapTable';
 import { InvoiceRowActions } from './InvoiceRowActions';
 import { PaymentStatusControl } from './PaymentStatusControl';
 import { CurrentPeriodButton, FILTER_CONTROL, PeriodFilter } from './PeriodFilter';
-import { TableSkeleton } from './TableSkeleton';
+import { TableErrorRow, TableLoadingRow } from './TableStatusRow';
 import {
   EMPTY_CUSTOMER_DETAILS,
   createCustomerDetailsLoader,
@@ -39,6 +39,13 @@ import {
   fetchLedgerPage,
   fetchLedgerTotals,
 } from '../client/ledgerApi';
+import {
+  INITIAL_LEDGER_LOAD,
+  createLedgerLoader,
+  ledgerLoadReducer,
+  ledgerLoadingFlags,
+  type LedgerLoader,
+} from '../client/ledgerLoader';
 import type { CustomerRecap } from '../logic/customerRecap';
 import { formatDateCell, formatMoneyCell, formatRupiahFull } from '../logic/ledgerFormat';
 import { currentYearMonth, formatPeriodLabel } from '../logic/ledgerPeriod';
@@ -103,6 +110,11 @@ const EMPTY_RECAP: CustomerRecap = {
     grandTotal: 0,
   },
 };
+
+/** Identifies one ledger request: the filters with the page, and the reload count. */
+function ledgerLoadKey(filters: LedgerUrlState, reloadKey: number): string {
+  return `${serializeLedgerUrlState(filters)}#${reloadKey}`;
+}
 
 /**
  * Every row of the filter for the PDF report, fetched only when the admin downloads it; the caller
@@ -276,7 +288,9 @@ export function PencatatanView({
     customerDetailsReducer,
     EMPTY_CUSTOMER_DETAILS,
   );
-  const [loading, setLoading] = useState(true);
+  const [loadState, dispatchLoad] = useReducer(ledgerLoadReducer, INITIAL_LEDGER_LOAD);
+  const { isLoading, isInitialLoading, isRefreshing, isNavigatingNext } =
+    ledgerLoadingFlags(loadState);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -285,11 +299,11 @@ export function PencatatanView({
   const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(() => new Set());
   // Synchronous twin of savingIds: blocks a second request for a row before React re-renders.
   const savingRef = useRef(new Set<string>());
-  const latestRequestRef = useRef(0);
   // Bumping it re-runs the fetch effect, which always uses the filters of the current render: a
   // reload requested after an await can never fetch with the filters of an older render.
   const [reloadKey, setReloadKey] = useState(0);
-  const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+  // Synchronous twin of reloadKey, so a button can name the request it is about to cause.
+  const reloadKeyRef = useRef(0);
   // Re-reads only the recap sums (one light query) and keeps the opened customers' cached details.
   const [recapRefreshKey, setRecapRefreshKey] = useState(0);
   const refreshRecap = useCallback(() => setRecapRefreshKey((key) => key + 1), []);
@@ -315,56 +329,67 @@ export function PencatatanView({
   );
   const goToPage = (next: number) => updateFilters({ page: next });
 
+  // One request at a time for the table; see createLedgerLoader. Created once for the view.
+  const loaderRef = useRef<LedgerLoader | null>(null);
+  const getLoader = useCallback((): LedgerLoader => {
+    loaderRef.current ??= createLedgerLoader({
+      dispatch: dispatchLoad,
+      onSessionExpired: () => setSessionExpired(true),
+    });
+    return loaderRef.current;
+  }, []);
+  useEffect(() => () => loaderRef.current?.dispose(), []);
+
+  /** Loads the current filters again; its request shows as a refresh. */
+  const reload = useCallback(() => {
+    const next = reloadKeyRef.current + 1;
+    reloadKeyRef.current = next;
+    getLoader().intend('refresh', ledgerLoadKey(readUrlFilters(), next));
+    setReloadKey(next);
+  }, [getLoader, readUrlFilters]);
+
   const rows = ledger.rows;
   const { totalPages } = ledger.pagination;
   const totalCount = recapMode ? recap.summary.invoiceCount : ledger.pagination.totalCount;
 
-  const fetchRows = useCallback(
-    async (signal: AbortSignal) => {
-      // Only the latest request may touch state: an older one (other filters, or a reload that
-      // was overtaken) must not overwrite a newer result.
-      const requestId = ++latestRequestRef.current;
-      const isCurrent = () => requestId === latestRequestRef.current && !signal.aborted;
-      setLoading(true);
-      setErrorMsg(null);
-      try {
-        // A payment-status filter shows the per-customer recap: one grouped query on the server,
-        // never the matching rows themselves. Otherwise one page of the invoice table.
-        if (filters.status !== 'ALL') {
-          const result = await fetchCustomerRecap(filters, signal);
-          if (!isCurrent()) return;
-          setRecap(result);
-          setLedger(EMPTY_LEDGER);
-        } else {
-          const result = await fetchLedgerPage(filters, filters.page, PAGE_SIZE, signal);
-          if (!isCurrent()) return;
-          setLedger((prev) => ({ ...result, rows: keepNewerPayment(prev.rows, result.rows) }));
-          setRecap(EMPTY_RECAP);
-        }
-        setSessionExpired(false);
-      } catch (err) {
-        if (!isCurrent()) return;
-        if (err instanceof SessionExpiredError) {
-          setSessionExpired(true);
-          return;
-        }
-        setErrorMsg(err instanceof Error ? err.message : 'Gagal terhubung ke server.');
-        setLedger(EMPTY_LEDGER);
-        setRecap(EMPTY_RECAP);
-      } finally {
-        if (isCurrent()) {
-          setLoading(false);
-        }
-      }
-    },
-    [filters],
-  );
-
   useEffect(() => {
-    const controller = new AbortController();
-    void fetchRows(controller.signal);
-    return () => controller.abort();
-  }, [fetchRows, reloadKey, recapRefreshKey]);
+    setErrorMsg(null);
+    // A payment-status filter shows the per-customer recap: one grouped query on the server,
+    // never the matching rows themselves. Otherwise one page of the invoice table.
+    const showRecap = filters.status !== 'ALL';
+    return getLoader().load(
+      ledgerLoadKey(filters, reloadKey),
+      async (signal) =>
+        showRecap
+          ? { kind: 'recap' as const, recap: await fetchCustomerRecap(filters, signal) }
+          : {
+              kind: 'ledger' as const,
+              page: await fetchLedgerPage(filters, filters.page, PAGE_SIZE, signal),
+            },
+      {
+        onLoaded: (result) => {
+          if (result.kind === 'recap') {
+            setRecap(result.recap);
+            setLedger(EMPTY_LEDGER);
+          } else {
+            setLedger((prev) => ({
+              ...result.page,
+              rows: keepNewerPayment(prev.rows, result.page.rows),
+            }));
+            setRecap(EMPTY_RECAP);
+          }
+          setSessionExpired(false);
+        },
+        onFailed: (_message, reason) => {
+          // A failed refresh keeps the rows it was refreshing, with a banner. Any other request
+          // was for other filters or another page: its old rows would be misleading.
+          if (reason === 'refresh') return;
+          setLedger(EMPTY_LEDGER);
+          setRecap(EMPTY_RECAP);
+        },
+      },
+    );
+  }, [filters, reloadKey, recapRefreshKey, getLoader]);
 
   // Details of opened recap customers load on demand and stay cached while the filters stay the
   // same. The loader reads the filters through a ref, so it is created once for the view.
@@ -433,10 +458,10 @@ export function PencatatanView({
 
   // A link to a page past the end (or a page emptied by other admins) jumps to the last page.
   useEffect(() => {
-    if (!loading && totalCount > 0 && page > totalPages) {
+    if (!isLoading && totalCount > 0 && page > totalPages) {
       updateFilters({ page: totalPages });
     }
-  }, [loading, totalCount, totalPages, page, updateFilters]);
+  }, [isLoading, totalCount, totalPages, page, updateFilters]);
 
   const currentTotals = ledgerTotals?.key === totalsKey ? ledgerTotals : null;
   const allPageTotals = recapMode ? null : (currentTotals?.totals ?? null);
@@ -615,12 +640,39 @@ export function PencatatanView({
     }
   };
 
+  // A click while a request is in flight or announced is ignored: React may not have rendered
+  // the disabled button yet, and a second click would read the page of the old render.
+  const handleRefresh = () => {
+    if (getLoader().isBusy()) return;
+    reload();
+  };
+
+  const handleNextPage = () => {
+    const loader = getLoader();
+    if (loader.isBusy() || page >= totalPages) return;
+    const target = page + 1;
+    loader.intend(
+      'next',
+      ledgerLoadKey({ ...readUrlFilters(), page: target }, reloadKeyRef.current),
+    );
+    goToPage(target);
+  };
+
   const resetFilters = () => {
     setSearchInput('');
     updateFilters({ period: { mode: 'all' }, ppn: 'all', status: 'ALL', q: '' });
   };
 
-  const bodyState = ledgerBodyState(loading, rows.length);
+  const bodyState = ledgerBodyState({
+    loading: isLoading,
+    failed: loadState.error !== null,
+    rowCount: rows.length,
+  });
+  // A failed refresh leaves the previous rows on screen; a banner says they may be out of date.
+  const staleDataError =
+    loadState.error !== null && (recapMode ? recap.groups.length : rows.length) > 0
+      ? loadState.error
+      : null;
   const pageScopeLabel = !recapMode && footer.scope === 'page' ? ' (halaman ini)' : '';
   const containerTotals = recapMode ? recap.summary : totals;
   const grandTotal = recapMode ? recap.summary.grandTotal : ledger.summary.grandTotal;
@@ -634,7 +686,7 @@ export function PencatatanView({
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <AppHeader
         activePage="pencatatan"
-        statusText={`${totalCount} transaksi`}
+        statusText={isInitialLoading ? 'Memuat...' : `${totalCount} transaksi`}
         userDisplayName={userDisplayName}
         viewerOnly={readOnly}
       />
@@ -665,12 +717,13 @@ export function PencatatanView({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={reload}
-              disabled={loading}
+              onClick={handleRefresh}
+              disabled={isLoading}
+              aria-busy={isRefreshing}
               className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--text)] transition-colors hover:bg-[var(--bg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 text-[var(--muted)] ${loading ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 text-[var(--muted)] ${isRefreshing ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
               <span>Muat Ulang</span>
@@ -869,6 +922,35 @@ export function PencatatanView({
           </div>
         ) : null}
 
+        {staleDataError ? (
+          <div
+            role="alert"
+            className="mb-3 flex items-center justify-between gap-3 rounded-[8px] border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2.5 text-[13px] text-[var(--danger)]"
+          >
+            <span>
+              Data yang tampil mungkin belum terbaru, memuat ulang gagal: {staleDataError}
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={isLoading}
+                className="rounded px-2 py-1 text-[12px] font-medium underline underline-offset-2 hover:bg-black/5 disabled:opacity-50"
+              >
+                Coba Lagi
+              </button>
+              <button
+                type="button"
+                onClick={() => dispatchLoad({ type: 'errorDismissed' })}
+                aria-label="Tutup pesan gagal memuat"
+                className="rounded p-1 hover:bg-black/5"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {notice ? (
           <div
             role="status"
@@ -890,7 +972,9 @@ export function PencatatanView({
           <CustomerRecapTable
             recap={recap}
             statusLabel={PAYMENT_STATUS_LABELS[statusFilter]}
-            loading={loading}
+            loading={isLoading}
+            loadError={loadState.error}
+            onReload={handleRefresh}
             expandedKeys={expandedCustomers}
             details={customerDetails}
             onToggle={toggleCustomer}
@@ -1077,13 +1161,21 @@ export function PencatatanView({
                   </thead>
 
                   <tbody
-                    aria-busy={loading}
+                    aria-busy={isLoading}
                     className={
-                      bodyState === 'rows' && loading ? 'opacity-60 transition-opacity' : undefined
+                      bodyState === 'rows' && isLoading
+                        ? 'opacity-60 transition-opacity'
+                        : undefined
                     }
                   >
-                    {bodyState === 'skeleton' ? (
-                      <TableSkeleton colCount={totalColCount} />
+                    {bodyState === 'loading' ? (
+                      <TableLoadingRow colCount={totalColCount} label="Memuat data pencatatan..." />
+                    ) : bodyState === 'error' ? (
+                      <TableErrorRow
+                        colCount={totalColCount}
+                        message={loadState.error ?? ''}
+                        onRetry={handleRefresh}
+                      />
                     ) : bodyState === 'empty' ? (
                       <tr>
                         <td colSpan={totalColCount} className="px-4 py-14 text-center">
@@ -1273,7 +1365,7 @@ export function PencatatanView({
                 <button
                   type="button"
                   onClick={() => goToPage(page - 1)}
-                  disabled={loading || page <= 1}
+                  disabled={isLoading || page <= 1}
                   className="inline-flex h-9 items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 font-medium text-[var(--text)] transition-colors hover:bg-[var(--bg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
                 >
                   <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -1281,12 +1373,20 @@ export function PencatatanView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => goToPage(page + 1)}
-                  disabled={loading || page >= totalPages}
-                  className="inline-flex h-9 items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 font-medium text-[var(--text)] transition-colors hover:bg-[var(--bg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
+                  onClick={handleNextPage}
+                  disabled={isLoading || page >= totalPages}
+                  aria-busy={isNavigatingNext}
+                  className={`inline-flex h-9 items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 font-medium text-[var(--text)] transition-colors hover:bg-[var(--bg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    isNavigatingNext ? 'disabled:cursor-wait' : 'disabled:opacity-50'
+                  }`}
                 >
                   <span>Berikutnya</span>
-                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  {/* Same size as the chevron, so the button keeps its width. */}
+                  {isNavigatingNext ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  )}
                 </button>
               </div>
             </nav>
