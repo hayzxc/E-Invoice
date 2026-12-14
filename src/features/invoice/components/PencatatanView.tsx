@@ -1366,7 +1366,7 @@ export function PencatatanView({
                   type="button"
                   onClick={() => goToPage(page - 1)}
                   disabled={isLoading || page <= 1}
-                  className="inline-flex h-9 items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 font-medium text-[var(--text)] transition-colors hover:bg-[var(--bg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-1 rounded-[6px] border border-[var(--accent)] bg-[var(--accent)] px-3 font-medium text-white transition-colors hover:border-[#095973] hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 disabled:hover:border-[var(--accent)] disabled:hover:bg-[var(--accent)] disabled:opacity-50"
                 >
                   <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                   <span>Sebelumnya</span>
@@ -1376,7 +1376,7 @@ export function PencatatanView({
                   onClick={handleNextPage}
                   disabled={isLoading || page >= totalPages}
                   aria-busy={isNavigatingNext}
-                  className={`inline-flex h-9 items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 font-medium text-[var(--text)] transition-colors hover:bg-[var(--bg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  className={`inline-flex h-9 items-center gap-1 rounded-[6px] border border-[var(--accent)] bg-[var(--accent)] px-3 font-medium text-white transition-colors hover:border-[#095973] hover:bg-[#095973] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 disabled:hover:border-[var(--accent)] disabled:hover:bg-[var(--accent)] ${
                     isNavigatingNext ? 'disabled:cursor-wait' : 'disabled:opacity-50'
                   }`}
                 >
