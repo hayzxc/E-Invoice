@@ -564,7 +564,7 @@ export function SettingsView({
               </div>
 
               <div>
-                <FieldLabel htmlFor="pphPercent">Tarif PPh 22 (%)</FieldLabel>
+                <FieldLabel htmlFor="pphPercent">Tarif PPh 23 (%)</FieldLabel>
                 <input
                   id="pphPercent"
                   type="text"
@@ -783,7 +783,7 @@ export function SettingsView({
                     typeLabel,
                     `${tpl.lines.length} baris`,
                     tpl.ppnEnabled ? 'PPN' : null,
-                    tpl.pphEnabled ? 'PPh 22' : null,
+                    tpl.pphEnabled ? 'PPh 23' : null,
                   ]
                     .filter(Boolean)
                     .join(' · ');
